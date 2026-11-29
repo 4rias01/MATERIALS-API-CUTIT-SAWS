@@ -23,12 +23,11 @@ class RegistrarMaterialComando:
 
 
 @dataclass(frozen=True, slots=True)
-class DatosMaterial:
-    """Campos editables de un material (PUT /materiales/{id}, CRUD básico)."""
+class ActualizarMaterialComando:
+    """HU-03: PUT /materiales/{id}. Unidad de medida es de solo lectura, no va aquí."""
 
     nombre: str
     categoria: str
-    unidad_medida: str
     densidad: Decimal
     pureza: Decimal
 

@@ -3,17 +3,17 @@
 API REST de la célula 1 de la plataforma backend de Cutit Saws (Desarrollo de Software II, 2026-2).
 Implementa el **DAS v1.2** del módulo y el **product backlog V1.3**.
 
-> **Estado: arquetipo + HU-01 (registrar material) + HU-05 (registrar fórmula) + CRUD básico de materiales.** La
-> infraestructura transversal funciona, **HU-01 está implementada de punta a punta** (es el
-> ejemplo de referencia para las demás historias, sección 4) y el resto de `/materiales`
-> (consultar, actualizar y eliminar) es el CRUD básico del dojo, que reemplazarán HU-02 a HU-04.
+El catálogo permite registrar materiales en Inventario (HU-01), consultar su ficha técnica
+y filtrar el listado en páginas de 10 materiales (HU-02). La HU-03 permite modificar las
+propiedades de un material activo y sincroniza los cambios de nombre con Inventario.
+La HU-05 registra fórmulas en estado BORRADOR. El CRUD básico conserva la búsqueda por nombre y la eliminación.
 
 | Funciona hoy | Pendiente |
 |---|---|
-| Arquitectura en capas, inyección de dependencias, configuración por variables de entorno | HU-02 a HU-04 y HU-06 a HU-11 (rutas, DTO, servicios, tablas, clientes y pruebas) |
+| Arquitectura en capas, inyección de dependencias, configuración por variables de entorno | HU-04 y HU-06 a HU-11 (rutas, DTO, servicios, tablas, clientes y pruebas) |
 | HU-05: `POST /formulas`, validación de componentes activos, registro en BORRADOR y ficha técnica | |
 | HU-01 completa: DTO con los mensajes del criterio 2, servicio, repositorio y alta en Inventario | Contrato POR ACORDAR con Inventario y Patent Sweep (sección 11) |
-| CRUD básico de materiales: listar, buscar por id o por nombre, actualizar y eliminar | |
+| HU-03, modificación de materiales activos. CRUD básico de búsqueda por nombre y eliminación | |
 | Modelos ORM y migraciones Alembic de `auditoria` y `material` | |
 | Unidad de trabajo (commit/rollback, timeout de 5 s), auditoría, eventos de dominio | |
 | Cliente HTTP base (timeout de 5 s, circuit breaker, traceId) y cliente de Inventario | |
@@ -107,16 +107,19 @@ y Prometheus y Grafana únicamente en `127.0.0.1`. En desarrollo PostgreSQL se p
 | Método y ruta | Origen | Respuesta |
 |---|---|---|
 | `POST /materiales` | **HU-01** | 201 con el material y el mensaje de c7 · 400 (mensaje de c2) · 409 nombre repetido en el catálogo (c3) o en Inventario (c5) · 503 Inventario no disponible (c6) · 500 base de datos (c8) |
-| `GET /materiales` | CRUD | 200 con la lista |
+| `GET /materiales` | HU-02 | 200 con página, totales y materiales; filtros opcionales por nombre, categoría, unidad y estado |
 | `GET /materiales/buscar?nombre=` | CRUD | 200 con los que contienen el texto (sin distinguir mayúsculas) |
-| `GET /materiales/{id}` | CRUD | 200 · 400 id sin formato `mat-NNN` · 404 si no existe |
-| `PUT /materiales/{id}` | CRUD | 200 con el material actualizado · 404 · 409 nombre de otro material |
+| `GET /materiales/{id}` | HU-02 | 200 con la ficha técnica de nueve campos · 404 si el ID no existe |
+| `PUT /materiales/{id}` | HU-03 | 200 con el material actualizado y el mensaje · 400 datos inválidos · 404 ID inexistente · 409 material inactivo o nombre duplicado · 503 fallo de Inventario · 500 fallo de base de datos |
 | `DELETE /materiales/{id}` | CRUD | 204 · 404 |
 
-Cuerpo de POST y PUT: `{"nombre", "categoria", "unidadMedida", "densidad", "pureza"}`. El ID
-(`mat-NNN`), el SKU (lo asigna Inventario) y el estado (`ACTIVO` al registrar) son de solo
-lectura: cualquier campo extra se rechaza con 400. El material se devuelve con `materialId`,
-`sku`, los cinco campos, `estado`, `fechaRegistro` y `fechaUltimaActualizacion`.
+El POST recibe `nombre`, `categoria`, `unidadMedida`, `densidad` y `pureza`. Para editar,
+consulta los valores actuales con `GET /materiales/{id}` y envía los cuatro campos obligatorios
+`nombre`, `categoria`, `densidad` y `pureza` en el PUT. El ID, el SKU y la unidad de medida
+son de solo lectura durante la edición. El material se identifica en la ruta, por ejemplo
+`PUT /materiales/mat-001`. Enviar `ID` en el cuerpo devuelve 400 con el mensaje del criterio 2.8.
+Un cambio de nombre, incluso solo de mayúsculas,
+requiere confirmación de `PATCH /inventario/articulos/{codigo}`, donde `codigo` es el SKU.
 
 Ejemplo de HU-01 (Inventario debe estar configurado en `INVENTARIO_URL`; si no, responde 503):
 
@@ -237,10 +240,9 @@ El manejador global responde 400 con ese texto y el traceId.
 
 ```python
 class MaterialService(ServicioBase):
-    @operacion_de_negocio("REGISTRAR_MATERIAL", "material", mensaje_error_bd=mensajes.HU01_C8,
-                          mensaje_servicio_externo=mensajes.HU01_C6)
+    @operacion_de_negocio("REGISTRAR_MATERIAL", "material", mensaje_error_bd=mensajes.HU01_C8, mensaje_servicio_externo=mensajes.HU01_C6)
     async def registrar(self, comando: RegistrarMaterialComando) -> Resultado[Material]:
-        async with self._uow:                                   # Unit of Work: una transacción
+        async with self._uow:  # Unit of Work: una transacción
             if await self._materiales.existe_nombre(comando.nombre):
                 raise ConflictoError(formatear(mensajes.HU01_C3, Nombre=comando.nombre))
         ...
@@ -300,7 +302,9 @@ alembic check                                 # falla si modelos y migraciones d
 |---|---|
 | Este módulo llama | `POST /inventario/materias-primas` (HU-01 c4) |
 | Configuración | `INVENTARIO_URL`, `INVENTARIO_RUTA_MATERIAS_PRIMAS` |
-| Contrato por acordar | Nombres de los campos JSON y código HTTP del nombre repetido: constantes en `app/infraestructure/clients/inventario_client.py` |
+| URL base | `INVENTARIO_URL=http://<ip>:<puerto>`, sin ruta: `/actuator/health` no va en la variable |
+| Contrato del alta | Publicado en `/v3/api-docs` de Inventario: el SKU se lee de `articulo.codigo` |
+| Por acordar | Código HTTP y cuerpo del nombre repetido, y `PATCH /inventario/articulos/{codigo}` (HU-03 c4), que Inventario aún no publica |
 
 Patent Sweep aún no tiene cliente: se crea con HU-09 (su URL ya se configura con `PATENT_SWEEP_URL`).
 
