@@ -1,16 +1,22 @@
-"""Registro de fórmulas: exclusivamente HU-05."""
+"""Registro y transiciones de estado de fórmulas."""
 
+import re
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
-from app.api.dependencies import obtener_formula_service
+from app.api.dependencies import obtener_cliente_patent_sweep, obtener_formula_service
 from app.api.schemas.comun import respuestas_error
-from app.api.schemas.formulas import FormulaCrearSolicitud, FormulaRegistradaRespuesta
+from app.api.schemas.formulas import EvaluacionPatenteRespuesta, FormulaCrearSolicitud, FormulaEstadoRespuesta, FormulaRegistradaRespuesta
+from app.business.domain import mensajes
+from app.business.domain.enums import EstadoFormula
 from app.business.services.formula_service import FormulaService
+from app.core.exceptions import RecursoNoEncontradoError, SolicitudInvalidaError
+from app.infraestructure.interfaces.patent_sweep_client import IPatentSweepClient
 
 router = APIRouter(prefix="/formulas", tags=["Fórmulas"])
 Servicio = Annotated[FormulaService, Depends(obtener_formula_service)]
+ID_FORMULA = re.compile(r"form-[0-9]{3,6}")
 
 
 @router.post(
@@ -24,3 +30,41 @@ Servicio = Annotated[FormulaService, Depends(obtener_formula_service)]
 async def registrar_formula(solicitud: FormulaCrearSolicitud, servicio: Servicio) -> FormulaRegistradaRespuesta:
     resultado = await servicio.registrar(solicitud.a_comando())
     return FormulaRegistradaRespuesta.con_mensaje(resultado.datos, resultado.mensaje or "")
+
+
+@router.patch(
+    "/{id}/descontinuar",
+    summary="Descontinuar una fórmula (HU-08)",
+    responses=respuestas_error(400, 404, 409, 500),
+)
+async def descontinuar_formula(id: str, request: Request, servicio: Servicio) -> FormulaEstadoRespuesta:
+    if not ID_FORMULA.fullmatch(id) or request.query_params or await request.body():
+        raise SolicitudInvalidaError(mensajes.HU08_SOLICITUD_INVALIDA)
+    resultado = await servicio.descontinuar(id)
+    return FormulaEstadoRespuesta(
+        formula_id=resultado.datos.id_formula,
+        estado=EstadoFormula(resultado.datos.estado),
+        mensaje=resultado.mensaje or "",
+    )
+
+
+@router.post(
+    "/{id}/evaluacion-patente",
+    status_code=202,
+    summary="Solicitar evaluación de patente (HU-09)",
+    responses=respuestas_error(404, 409, 422, 500, 503),
+)
+async def solicitar_evaluacion_patente(
+    id: str,
+    servicio: Servicio,
+    patentes: Annotated[IPatentSweepClient, Depends(obtener_cliente_patent_sweep)],
+) -> EvaluacionPatenteRespuesta:
+    if not ID_FORMULA.fullmatch(id):
+        raise RecursoNoEncontradoError(mensajes.HU09_NO_ENCONTRADA)
+    identificador, ticket = await servicio.solicitar_evaluacion(id, patentes)
+    return EvaluacionPatenteRespuesta(
+        formula_id=identificador,
+        ticket_evaluacion_id=ticket,
+        estado=EstadoFormula.EVALUANDO_PATENTE,
+        mensaje=mensajes.formatear(mensajes.HU09_EXITO, ticketEvaluacionId=ticket),
+    )

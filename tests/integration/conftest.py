@@ -21,7 +21,7 @@ from tests.conftest import URL_BD_PRUEBAS
 RAIZ = Path(__file__).resolve().parents[2]
 # Al agregar una tabla o secuencia con una migración, agregarla también aquí.
 TABLAS = "auditoria, formula_componente, formula, material"
-SECUENCIAS: tuple[str, ...] = ("seq_material", "seq_formula")
+SECUENCIAS: tuple[str, ...] = ("seq_material", "seq_formula", "seq_ticket_evaluacion")
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
