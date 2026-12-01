@@ -1,8 +1,8 @@
 """Contratos de registro y transiciones de estado de fórmulas."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Literal, Self
+from typing import Any, ClassVar, Literal, Self
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_core import ErrorDetails
@@ -11,7 +11,8 @@ from app.api.schemas.comun import DecimalEntrada, DecimalSalida, EsquemaEntrada,
 from app.business.domain import mensajes
 from app.business.domain.dictamen_patente import DictamenPatente, PatenteEnConflicto
 from app.business.domain.enums import EstadoFormula, UnidadMedida
-from app.business.domain.formulas import AplicacionTecnica, ComponenteFormula, NombreFormula, validar_componentes
+from app.business.domain.errores import Motivo, ValorInvalidoError
+from app.business.domain.formulas import AplicacionTecnica, Cantidad, ComponenteFormula, NombreFormula, validar_componentes
 from app.business.services.comandos import RegistrarFormulaComando
 from app.core.exceptions import SolicitudInvalidaError
 
@@ -118,6 +119,89 @@ class FormulaCrearSolicitud(EsquemaEntrada):
         )
 
 
+class ComponenteActualizarSolicitud(EsquemaEntrada):
+    material_id: str = Field(pattern=r"^mat-[0-9]{3,6}$", examples=["mat-001"])
+    cantidad: DecimalEntrada = Field(description="Mayor que 0, máximo 6 enteros y 3 decimales. Entera para und.")
+
+    @classmethod
+    def mensaje_para_error(cls, error: ErrorDetails, datos: Any) -> str | None:
+        if error["loc"] == ("cantidad",) and isinstance(datos, dict):
+            return mensajes.formatear(mensajes.HU07_CANTIDAD_INVALIDA, IDMaterial=datos.get("materialId", ""))
+        return None
+
+    @field_validator("cantidad", mode="before")
+    @classmethod
+    def _validar_cantidad(cls, valor: Any, info: ValidationInfo) -> Decimal:
+        try:
+            return Cantidad(valor).valor
+        except ValorInvalidoError as exc:
+            plantilla = mensajes.HU07_DIGITOS_CANTIDAD if exc.motivo == Motivo.DEMASIADOS_DIGITOS else mensajes.HU07_CANTIDAD_INVALIDA
+            raise error_de_negocio(mensajes.formatear(plantilla, IDMaterial=info.data.get("material_id", ""))) from None
+
+
+class FormulaActualizarSolicitud(EsquemaEntrada):
+    nombre: str = Field(max_length=80)
+    aplicacion_tecnica: str = Field(max_length=200)
+    componentes: list[ComponenteActualizarSolicitud] = Field(min_length=2)
+
+    mensajes_error: ClassVar = {
+        ("nombre", "string_too_long"): mensajes.HU07_LONGITUD_NOMBRE,
+        ("nombre", "*"): mensajes.HU07_FORMATO_NOMBRE,
+        ("aplicacionTecnica", "string_too_long"): mensajes.HU07_LONGITUD_APLICACION,
+    }
+
+    @model_validator(mode="before")
+    @classmethod
+    def _validar_campos(cls, datos: Any) -> Any:
+        if not isinstance(datos, dict):
+            return datos
+        componentes = datos.get("componentes")
+        solo_lectura = {
+            "codigo", "formulaId", "version", "estado", "fechaRegistro", "fechaUltimaActualizacion", "unidadMedida",
+        }
+        if solo_lectura.intersection(datos) or (
+            isinstance(componentes, list)
+            and any(isinstance(linea, dict) and "unidadMedida" in linea for linea in componentes)
+        ):
+            raise error_de_negocio(mensajes.HU07_SOLO_LECTURA)
+        for campo, mensaje in (
+            ("nombre", mensajes.HU07_NOMBRE_OBLIGATORIO),
+            ("aplicacionTecnica", mensajes.HU07_APLICACION_OBLIGATORIA),
+        ):
+            valor = datos.get(campo)
+            if valor is None or (isinstance(valor, str) and not valor.strip()):
+                raise error_de_negocio(mensaje)
+        if componentes is None or (isinstance(componentes, list) and len(componentes) < 2):
+            raise error_de_negocio(mensajes.HU07_MINIMO_COMPONENTES)
+        return datos
+
+    @field_validator("nombre", "aplicacion_tecnica")
+    @classmethod
+    def _validar_texto(cls, valor: str, info: ValidationInfo) -> str:
+        try:
+            if info.field_name == "nombre":
+                return NombreFormula.crear(valor).valor
+            return AplicacionTecnica(valor).valor
+        except SolicitudInvalidaError as exc:
+            mensaje = mensajes.HU07_FORMATO_NOMBRE if info.field_name == "nombre" else exc.mensaje
+            raise error_de_negocio(mensaje) from None
+
+    @field_validator("componentes")
+    @classmethod
+    def _validar_componentes(cls, componentes: list[ComponenteActualizarSolicitud]) -> list[ComponenteActualizarSolicitud]:
+        vistos: set[str] = set()
+        for componente in componentes:
+            if componente.material_id in vistos:
+                raise error_de_negocio(mensajes.formatear(mensajes.HU07_MATERIAL_REPETIDO, IDMaterial=componente.material_id))
+            vistos.add(componente.material_id)
+        return componentes
+
+    def a_comando(self) -> RegistrarFormulaComando:
+        return RegistrarFormulaComando(
+            self.nombre, self.aplicacion_tecnica, tuple(ComponenteFormula(c.material_id, c.cantidad) for c in self.componentes)
+        )
+
+
 class FormulaEstadoRespuesta(EsquemaSalida):
     formula_id: str
     estado: EstadoFormula
@@ -188,7 +272,7 @@ class ComponenteRegistradoRespuesta(EsquemaSalida):
 
 
 class FormulaRegistradaRespuesta(EsquemaSalida):
-    """Ficha técnica requerida por HU-05 c6.2, sin implementar la consulta de HU-06."""
+    """Ficha técnica devuelta después de registrar o modificar una fórmula."""
 
     formula_id: str
     nombre: str
@@ -221,3 +305,88 @@ class FormulaRegistradaRespuesta(EsquemaSalida):
             ],
             mensaje=mensaje,
         )
+
+
+class ConsultaAprobadas(EsquemaEntrada):
+    pagina: int = Field(default=1, ge=1)
+    tamano_pagina: int = Field(default=50, ge=1, le=100)
+    mensajes_error: ClassVar = {
+        ("pagina", "*"): mensajes.HU11_PAGINA,
+        ("tamanoPagina", "*"): mensajes.HU11_TAMANO,
+    }
+
+    @field_validator("pagina", "tamano_pagina", mode="before")
+    @classmethod
+    def validar_entero(cls, valor: Any) -> Any:
+        if isinstance(valor, str) and not valor.removeprefix("+").isdecimal():
+            raise ValueError("Se esperaba un entero")
+        return valor
+
+
+class ComponenteAprobado(ComponenteRegistradoRespuesta):
+    material_id: str
+
+
+class ComponenteEdicion(ComponenteRegistradoRespuesta):
+    material_id: str
+
+
+class FormulaEdicionRespuesta(EsquemaSalida):
+    formula_id: str
+    nombre: str
+    aplicacion_tecnica: str
+    estado: EstadoFormula
+    componentes: list[ComponenteEdicion]
+
+    @classmethod
+    def desde_formula(cls, formula: Any) -> Self:
+        return cls(
+            formula_id=formula.id_formula,
+            nombre=formula.nombre,
+            aplicacion_tecnica=formula.aplicacion_tecnica,
+            estado=EstadoFormula(formula.estado),
+            componentes=[
+                ComponenteEdicion(
+                    material_id=c.id_material, sku=c.material.sku, nombre=c.material.nombre,
+                    cantidad=c.cantidad, unidad_medida=UnidadMedida(c.material.unidad_medida),
+                )
+                for c in formula.componentes
+            ],
+        )
+
+
+class FormulaAprobada(EsquemaSalida):
+    formula_id: str
+    nombre: str
+    aplicacion_tecnica: str
+    version: int
+    estado: Literal["APROBADA"]
+    fecha_ultima_actualizacion: datetime
+    componentes: list[ComponenteAprobado]
+
+    @classmethod
+    def desde_formula(cls, formula: Any) -> Self:
+        return cls(
+            formula_id=formula.id_formula,
+            nombre=formula.nombre,
+            aplicacion_tecnica=formula.aplicacion_tecnica,
+            version=formula.version,
+            estado=formula.estado,
+            fecha_ultima_actualizacion=formula.fecha_actualizacion.astimezone(UTC),
+            componentes=[
+                ComponenteAprobado(
+                    material_id=c.id_material, sku=c.material.sku, nombre=c.material.nombre,
+                    cantidad=c.cantidad, unidad_medida=UnidadMedida(c.material.unidad_medida),
+                )
+                for c in sorted(formula.componentes, key=lambda c: c.id_material)
+            ],
+        )
+
+
+class ListaFormulasAprobadas(EsquemaSalida):
+    pagina: int
+    tamano_pagina: int
+    total_registros: int
+    total_paginas: int
+    formulas: list[FormulaAprobada]
+    mensaje: str | None = None
