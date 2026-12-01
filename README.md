@@ -168,6 +168,17 @@ pytest tests/hu/test_hu05_registrar_formula.py
 pytest tests/integration/test_formula_api.py  # requiere TEST_DATABASE_URL
 ```
 
+### Modificar una fórmula (HU-07)
+
+`GET /formulas/{id}/edicion` carga los valores actuales para edición en estado
+`BORRADOR` o `RECHAZADA_POR_INFRACCION`. Devuelve el código y los componentes
+con sus identificadores y unidades del catálogo.
+
+`PUT /formulas/{id}` usa el mismo cuerpo que el registro de fórmulas. Envía
+`nombre`, `aplicacionTecnica` y la lista completa de `componentes` con
+`materialId` y `cantidad`. El guardado devuelve **200** con la ficha técnica,
+incrementa la versión y deja la fórmula en `BORRADOR`.
+
 ### Dictamen legal de patente (HU-10)
 
 `POST /formulas/{id}/dictamen-patente` recibe el resultado de Patentes para una fórmula

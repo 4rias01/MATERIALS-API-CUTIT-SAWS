@@ -87,6 +87,40 @@ HU05_C9_2 = "El campo 'Aplicación técnica' admite máximo 200 caracteres."
 HU05_C9_3 = "El material '[IDMaterial]' está repetido en la tabla de Componentes. Cada material debe aparecer una sola vez."
 HU05_C9_4 = "El campo 'Unidad de medida' es de solo lectura: el sistema la toma del material registrado."
 
+# HU-07 · Modificar fórmula
+HU07_NOMBRE_OBLIGATORIO = "El campo nombre es obligatorio, por favor, ingrésalo e intenta nuevamente."
+HU07_APLICACION_OBLIGATORIA = "El campo aplicación técnica es obligatorio, por favor, ingrésalo e intenta nuevamente."
+HU07_MINIMO_COMPONENTES = (
+    "La fórmula debe estar compuesta por mínimo 2 materiales diferentes, por favor, agregue los componentes e intente nuevamente."
+)
+HU07_CANTIDAD_INVALIDA = (
+    "La cantidad del material '[IDMaterial]' es obligatoria y debe ser un número mayor que 0, "
+    "por favor, verifique las cantidades e intente nuevamente."
+)
+HU07_DIGITOS_CANTIDAD = (
+    "La cantidad del material '[IDMaterial]' admite máximo 6 dígitos enteros y 3 decimales, "
+    "por favor, verifique las cantidades e intente nuevamente."
+)
+HU07_MATERIAL_NO_DISPONIBLE = (
+    "La fórmula no puede actualizarse porque contiene materiales inactivos o no registrados en el catálogo. "
+    "Por favor, reemplace los componentes e intente nuevamente."
+)
+HU07_CANTIDAD_ENTERA = (
+    "La cantidad del material '[NombreMaterial]' debe ser un número entero porque su unidad de medida es Unidad (und), "
+    "por favor, verifique las cantidades e intente nuevamente."
+)
+HU07_ESTADO_INVALIDO = "La fórmula se encuentra en un estado que no permite modificaciones."
+HU07_NO_ENCONTRADA = "La fórmula solicitada no fue encontrada en la base de datos."
+HU07_EXITO = "Fórmula actualizada exitosamente."
+HU07_ERROR_BD = "Error interno de conexión con la base de datos. Por favor reintente más tarde"
+HU07_LONGITUD_NOMBRE = "El campo nombre admite máximo 80 caracteres, por favor, verifícalo e intenta nuevamente."
+HU07_FORMATO_NOMBRE = "El campo nombre solo admite letras y espacios, por favor, verifícalo e intenta nuevamente."
+HU07_LONGITUD_APLICACION = "El campo aplicación técnica admite máximo 200 caracteres, por favor, verifícalo e intenta nuevamente."
+HU07_MATERIAL_REPETIDO = (
+    "El material '[IDMaterial]' está repetido en la tabla de componentes, por favor, déjalo en una sola línea e intenta nuevamente."
+)
+HU07_SOLO_LECTURA = "Los campos código y unidad de medida son de solo lectura, por favor, retíralos e intenta nuevamente."
+
 
 # HU-03 · Modificar material -------------------------------------------------------------
 # c2.1 · 400

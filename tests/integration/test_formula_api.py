@@ -114,6 +114,55 @@ async def test_repositorio_compara_nombres_y_secuencia(cliente_formula: httpx.As
         assert await repo.siguiente_numero() == 2
 
 
+async def test_hu07_actualiza_agrega_y_retira_componentes(
+    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession,
+) -> None:
+    await MaterialRepository(otra_sesion).agregar(un_material(3, nombre="Cobre"))
+    await otra_sesion.commit()
+    assert (await cliente_formula.post("/formulas", json=_cuerpo())).status_code == 201
+    ruta = "/formulas/form-001"
+    cuerpo = _cuerpo(
+        nombre="Mezcla mejorada",
+        componentes=[{"materialId": "mat-001", "cantidad": 4.5}, {"materialId": "mat-003", "cantidad": 1}],
+    )
+    respuesta = await cliente_formula.put(ruta, json=cuerpo)
+    assert respuesta.status_code == 200, respuesta.json()
+    formula = await otra_sesion.get(Formula, "form-001")
+    assert formula is not None
+    assert (formula.nombre, formula.version, formula.estado) == ("Mezcla mejorada", 2, "BORRADOR")
+    assert formula.fecha_actualizacion > formula.fecha_registro
+    componentes = (await otra_sesion.scalars(select(FormulaComponente).order_by(FormulaComponente.id_material))).all()
+    assert [(c.id_material, c.cantidad) for c in componentes] == [("mat-001", Decimal("4.5")), ("mat-003", Decimal(1))]
+    edicion = await cliente_formula.get(f"{ruta}/edicion")
+    assert edicion.status_code == 200
+    assert {c["materialId"] for c in edicion.json()["componentes"]} == {"mat-001", "mat-003"}
+
+
+async def test_hu07_revierte_la_actualizacion_si_hay_timeout_despues_del_flush(
+    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registro = await cliente_formula.post("/formulas", json=_cuerpo())
+    assert registro.status_code == 201
+
+    async def commit_lento(self: UnitOfWork) -> None:
+        await self._sesion.flush()
+        await self._sesion.execute(text("SET LOCAL statement_timeout = '50ms'"))
+        await self._sesion.execute(text("SELECT pg_sleep(0.2)"))
+
+    monkeypatch.setattr(UnitOfWork, "commit", commit_lento)
+    cuerpo = _cuerpo(nombre="Mezcla mejorada")
+    cuerpo["componentes"][0]["cantidad"] = 4.5
+    respuesta = await cliente_formula.put("/formulas/form-001", json=cuerpo)
+    assert (respuesta.status_code, respuesta.json()["mensaje"]) == (500, mensajes.HU07_ERROR_BD)
+    formula = await otra_sesion.get(Formula, "form-001")
+    assert formula is not None
+    assert (formula.nombre, formula.version, formula.estado) == (_cuerpo()["nombre"], 1, "BORRADOR")
+    assert formula.fecha_actualizacion == formula.fecha_registro
+    componente = await otra_sesion.get(FormulaComponente, ("form-001", "mat-001"))
+    assert componente is not None and componente.cantidad == Decimal("2.125")
+    assert await otra_sesion.scalar(select(func.count()).select_from(Auditoria)) == 1
+
+
 async def test_timeout_real_revierte_y_responde_mensaje_hu05(
     cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
