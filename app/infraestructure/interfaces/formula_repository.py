@@ -17,3 +17,11 @@ class IFormulaRepository(ABC):
     @abstractmethod
     async def agregar(self, formula: Formula) -> None:
         """Agrega la fórmula y sus componentes dentro de la transacción."""
+
+    @abstractmethod
+    async def obtener_para_actualizar(self, identificador: str) -> Formula | None:
+        """Lee la fórmula y sus componentes y bloquea la fila hasta cerrar la transacción."""
+
+    @abstractmethod
+    async def siguiente_ticket(self) -> int:
+        """Consecutivo del ticket de evaluación."""

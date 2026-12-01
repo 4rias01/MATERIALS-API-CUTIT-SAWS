@@ -1,19 +1,22 @@
 """HU-05: registro transaccional de una fórmula, sin operaciones de Inventario."""
 
 from app.business.domain import mensajes
-from app.business.domain.enums import EstadoFormula
+from app.business.domain.enums import EstadoFormula, EstadoMaterial
 from app.business.domain.eventos import TipoEvento
 from app.business.domain.formulas import id_formula, validar_materiales
 from app.business.domain.mensajes import formatear
 from app.business.services.base import Resultado, ServicioBase, ahora, operacion_de_negocio
 from app.business.services.comandos import RegistrarFormulaComando
 from app.core.events import BusEventos
-from app.core.exceptions import ConflictoError, ErrorIntegridadDatos
+from app.core.exceptions import ConflictoError, ErrorIntegridadDatos, RecursoNoEncontradoError, ReglaDeNegocioError
 from app.infraestructure.interfaces import IAuditoriaRepository, IFormulaRepository, IMaterialRepository, IUnitOfWork
+from app.infraestructure.interfaces.patent_sweep_client import IPatentSweepClient
 from app.infraestructure.models import Formula, FormulaComponente
 
 OPERACION_REGISTRAR = "REGISTRAR_FORMULA"
 RECURSO = "formula"
+DESCONTINUAR = "DESCONTINUAR_FORMULA"
+EVALUAR = "SOLICITAR_EVALUACION_PATENTE"
 
 
 class FormulaService(ServicioBase):
@@ -61,6 +64,65 @@ class FormulaService(ServicioBase):
             raise _nombre_ya_registrado(comando.nombre) from exc
         self._publicar(TipoEvento.FORMULA_REGISTRADA, formulaId=formula.id_formula)
         return Resultado(formula, formatear(mensajes.HU05_C6_2, {"Nombre": formula.nombre, "form-NNN": formula.id_formula}))
+
+
+    @operacion_de_negocio(DESCONTINUAR, RECURSO, mensaje_error_bd=mensajes.HU08_ERROR_BD, parametro_id="identificador")
+    async def descontinuar(self, identificador: str) -> Resultado[Formula]:
+        async with self._uow:
+            formula = await self._buscar_para_actualizar(identificador, mensajes.HU08_NO_ENCONTRADA)
+            if formula.estado not in (EstadoFormula.BORRADOR, EstadoFormula.APROBADA, EstadoFormula.RECHAZADA_POR_INFRACCION):
+                raise ConflictoError(mensajes.HU08_ESTADO_INVALIDO)
+            formula.estado = EstadoFormula.DESCONTINUADA.value
+            formula.fecha_actualizacion = ahora()
+            self._auditar(DESCONTINUAR, RECURSO, identificador, 200)
+            await self._uow.commit()
+        return Resultado(formula, "Fórmula descontinuada exitosamente.")
+
+    @operacion_de_negocio(
+        EVALUAR,
+        RECURSO,
+        mensaje_error_bd=mensajes.HU09_ERROR_BD,
+        mensaje_servicio_externo=mensajes.HU09_ERROR_EXTERNO,
+        parametro_id="identificador",
+    )
+    async def solicitar_evaluacion(self, identificador: str, patentes: IPatentSweepClient) -> tuple[str, str]:
+        async with self._uow:
+            formula = await self._buscar_para_actualizar(identificador, mensajes.HU09_NO_ENCONTRADA)
+            if formula.estado != EstadoFormula.BORRADOR:
+                raise ConflictoError(formatear(mensajes.HU09_ESTADO_INVALIDO, EstadoActual=formula.estado))
+            for componente in formula.componentes:
+                if componente.material.estado != EstadoMaterial.ACTIVO:
+                    raise ReglaDeNegocioError(formatear(mensajes.HU09_MATERIAL_INACTIVO, NombreMaterial=componente.material.nombre))
+            ticket = f"tck-{await self._formulas.siguiente_ticket():03d}"
+            await patentes.solicitar_evaluacion(
+                {
+                    "formulaId": formula.id_formula,
+                    "ticketEvaluacionId": ticket,
+                    "nombre": formula.nombre,
+                    "aplicacionTecnica": formula.aplicacion_tecnica,
+                    "componentes": [
+                        {
+                            "materialId": c.id_material,
+                            "nombre": c.material.nombre,
+                            "cantidad": c.cantidad,
+                            "unidadMedida": c.material.unidad_medida,
+                        }
+                        for c in formula.componentes
+                    ],
+                }
+            )
+            formula.estado = EstadoFormula.EVALUANDO_PATENTE.value
+            formula.ticket_evaluacion_id = ticket
+            formula.fecha_actualizacion = ahora()
+            self._auditar(EVALUAR, RECURSO, identificador, 202, {"ticketEvaluacionId": ticket})
+            await self._uow.commit()
+        return formula.id_formula, ticket
+
+    async def _buscar_para_actualizar(self, identificador: str, mensaje: str) -> Formula:
+        formula = await self._formulas.obtener_para_actualizar(identificador)
+        if formula is None:
+            raise RecursoNoEncontradoError(mensaje)
+        return formula
 
 
 def _nombre_ya_registrado(nombre: str) -> ConflictoError:
