@@ -50,7 +50,13 @@ class FormulaService(ServicioBase):
     async def registrar(self, comando: RegistrarFormulaComando) -> Resultado[Formula]:
         try:
             async with self._uow:
-                materiales = [await self._materiales.obtener_por_id(c.material_id) for c in comando.componentes]
+                # Igual que en HU-07: bloquear los materiales en orden estable impide que HU-04 los
+                # inhabilite mientras se registra la fórmula.
+                bloqueados = {
+                    id_material: await self._materiales.obtener_por_id(id_material, para_actualizar=True)
+                    for id_material in sorted({c.material_id for c in comando.componentes})
+                }
+                materiales = [bloqueados[c.material_id] for c in comando.componentes]
                 validar_materiales(comando.componentes, materiales)
                 if await self._formulas.existe_nombre(comando.nombre):
                     raise _nombre_ya_registrado(comando.nombre)

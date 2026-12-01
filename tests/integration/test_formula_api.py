@@ -238,3 +238,21 @@ async def test_hu04_material_en_formula_vigente_no_se_inhabilita_hasta_descontin
     estados = (await otra_sesion.execute(text("SELECT id_material, estado FROM material ORDER BY id_material"))).all()
     assert [tuple(fila) for fila in estados] == [("mat-001", "INACTIVO"), ("mat-002", "ACTIVO")]
 
+
+async def test_hu04_inhabilitar_y_registrar_formula_a_la_vez_no_deja_formulas_con_material_inactivo(
+    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession
+) -> None:
+    registro, inhabilitacion = await asyncio.gather(
+        cliente_formula.post("/formulas", json=_cuerpo()), cliente_formula.delete("/materiales/mat-001")
+    )
+
+    # Gana la que bloquea primero el material: la otra ve el resultado y se rechaza.
+    assert (registro.status_code, inhabilitacion.status_code) in {(201, 409), (422, 200)}
+    invalidas = await otra_sesion.scalar(
+        select(func.count())
+        .select_from(FormulaComponente)
+        .join(Formula)
+        .where(Formula.estado.in_(["BORRADOR", "EVALUANDO_PATENTE", "APROBADA"]))
+        .where(FormulaComponente.id_material.in_(select(text("id_material FROM material WHERE estado = 'INACTIVO'"))))
+    )
+    assert invalidas == 0
