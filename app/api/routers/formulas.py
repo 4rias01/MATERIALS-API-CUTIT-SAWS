@@ -7,7 +7,13 @@ from fastapi import APIRouter, Depends, Request
 
 from app.api.dependencies import obtener_cliente_patent_sweep, obtener_formula_service
 from app.api.schemas.comun import respuestas_error
-from app.api.schemas.formulas import EvaluacionPatenteRespuesta, FormulaCrearSolicitud, FormulaEstadoRespuesta, FormulaRegistradaRespuesta
+from app.api.schemas.formulas import (
+    DictamenPatenteSolicitud,
+    EvaluacionPatenteRespuesta,
+    FormulaCrearSolicitud,
+    FormulaEstadoRespuesta,
+    FormulaRegistradaRespuesta,
+)
 from app.business.domain import mensajes
 from app.business.domain.enums import EstadoFormula
 from app.business.services.formula_service import FormulaService
@@ -67,4 +73,21 @@ async def solicitar_evaluacion_patente(
         ticket_evaluacion_id=ticket,
         estado=EstadoFormula.EVALUANDO_PATENTE,
         mensaje=mensajes.formatear(mensajes.HU09_EXITO, ticketEvaluacionId=ticket),
+    )
+
+
+@router.post(
+    "/{id}/dictamen-patente",
+    summary="Registrar dictamen legal de patente (HU-10)",
+    responses=respuestas_error(400, 404, 409, 500),
+)
+async def registrar_dictamen_patente(id: str, solicitud: DictamenPatenteSolicitud, servicio: Servicio) -> EvaluacionPatenteRespuesta:
+    if not re.fullmatch(r"form-[0-9]{3,6}", id):
+        raise RecursoNoEncontradoError(mensajes.formatear(mensajes.HU10_C5, id_formula=id))
+    resultado = await servicio.registrar_dictamen(id, solicitud.a_dictamen())
+    return EvaluacionPatenteRespuesta(
+        formula_id=resultado.datos.id_formula,
+        ticket_evaluacion_id=solicitud.ticket_evaluacion_id,
+        estado=EstadoFormula(resultado.datos.estado),
+        mensaje=resultado.mensaje or "",
     )

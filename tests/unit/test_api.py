@@ -153,6 +153,7 @@ RUTAS = {
     ("post", "/formulas"): "201",
     ("patch", "/formulas/{id}/descontinuar"): "200",
     ("post", "/formulas/{id}/evaluacion-patente"): "202",
+    ("post", "/formulas/{id}/dictamen-patente"): "200",
     ("get", "/materiales"): "200",
     ("get", "/materiales/buscar"): "200",
     ("get", "/materiales/{id_material}"): "200",

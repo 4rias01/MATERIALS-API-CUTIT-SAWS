@@ -189,3 +189,23 @@ HU09_MATERIAL_INACTIVO = (
 )
 HU09_ERROR_EXTERNO = "Error de comunicación con el servicio del departamento de patentes. Por favor reintente más tarde"
 HU09_ERROR_BD = "Error interno de conexión con la base de datos al solicitar la evaluación de patente. Por favor reintente más tarde"
+
+# HU-10 · recepción del dictamen legal.
+HU10_C1 = "Fórmula aprobada legalmente para producción"
+HU10_C2 = "Dictamen registrado: Fórmula rechazada por infracción de propiedad intelectual"
+HU10_C4_1 = "El campo 'ticketEvaluacionId' es obligatorio para procesar el dictamen legal, por favor, verifícalo e intenta nuevamente"
+HU10_C4_2 = "El campo 'resultado' es obligatorio y debe contener un valor válido ('SIN_INFRACCION' o 'INFRACCION')"
+HU10_C4_3 = "Si el resultado es 'INFRACCION', el arreglo 'patentesEnConflicto' debe contener al menos un código de patente asociada"
+HU10_C4_4 = "Si el resultado es 'SIN_INFRACCION', el arreglo 'patentesEnConflicto' debe enviarse vacío"
+HU10_C4_5 = (
+    "Cada elemento de 'patentesEnConflicto' debe incluir 'conflictoId' (6 dígitos numéricos) y 'titulo' (máximo 60 caracteres)"
+)
+HU10_C4_6 = "El arreglo 'patentesEnConflicto' no puede superar los 50 elementos"
+HU10_C4_7 = (
+    "El campo 'patentesEnConflicto' es obligatorio y debe enviarse como un arreglo (vacío si el resultado es 'SIN_INFRACCION')"
+)
+HU10_TICKET_INVALIDO = "El campo 'ticketEvaluacionId' debe tener el formato 'tck-NNN'"
+HU10_C5 = "La fórmula con ID '[id_formula]' no fue encontrada en el sistema"
+HU10_C6_1 = "Conflicto de trámite: La fórmula no se encuentra en estado EVALUANDO_PATENTE para recibir un dictamen"
+HU10_C6_2 = "Conflicto de trámite: El ticketEvaluacionId proporcionado no corresponde al trámite activo de la fórmula"
+HU10_C7 = "Error interno del servidor al procesar el dictamen legal. Por favor reintente más tarde"
