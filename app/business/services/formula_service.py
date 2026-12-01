@@ -1,6 +1,7 @@
 """HU-05: registro transaccional de una fórmula, sin operaciones de Inventario."""
 
 from app.business.domain import mensajes
+from app.business.domain.dictamen_patente import DictamenPatente
 from app.business.domain.enums import EstadoFormula, EstadoMaterial
 from app.business.domain.eventos import TipoEvento
 from app.business.domain.formulas import id_formula, validar_materiales
@@ -17,6 +18,7 @@ OPERACION_REGISTRAR = "REGISTRAR_FORMULA"
 RECURSO = "formula"
 DESCONTINUAR = "DESCONTINUAR_FORMULA"
 EVALUAR = "SOLICITAR_EVALUACION_PATENTE"
+REGISTRAR_DICTAMEN = "REGISTRAR_DICTAMEN_PATENTE"
 
 
 class FormulaService(ServicioBase):
@@ -117,6 +119,18 @@ class FormulaService(ServicioBase):
             self._auditar(EVALUAR, RECURSO, identificador, 202, {"ticketEvaluacionId": ticket})
             await self._uow.commit()
         return formula.id_formula, ticket
+
+    @operacion_de_negocio(REGISTRAR_DICTAMEN, RECURSO, mensaje_error_bd=mensajes.HU10_C7, parametro_id="identificador")
+    async def registrar_dictamen(self, identificador: str, dictamen: DictamenPatente) -> Resultado[Formula]:
+        async with self._uow:
+            formula = await self._buscar_para_actualizar(identificador, formatear(mensajes.HU10_C5, id_formula=identificador))
+            dictamen.validar_tramite(formula.estado, formula.ticket_evaluacion_id)
+            formula.estado = dictamen.estado_final.value
+            formula.dictamen_legal = dictamen.a_datos()
+            formula.fecha_actualizacion = ahora()
+            self._auditar(REGISTRAR_DICTAMEN, RECURSO, identificador, 200, dictamen.a_datos())
+            await self._uow.commit()
+        return Resultado(formula, dictamen.mensaje)
 
     async def _buscar_para_actualizar(self, identificador: str, mensaje: str) -> Formula:
         formula = await self._formulas.obtener_para_actualizar(identificador)

@@ -2,13 +2,14 @@
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_core import ErrorDetails
 
 from app.api.schemas.comun import DecimalEntrada, DecimalSalida, EsquemaEntrada, EsquemaSalida, error_de_negocio
 from app.business.domain import mensajes
+from app.business.domain.dictamen_patente import DictamenPatente, PatenteEnConflicto
 from app.business.domain.enums import EstadoFormula, UnidadMedida
 from app.business.domain.formulas import AplicacionTecnica, ComponenteFormula, NombreFormula, validar_componentes
 from app.business.services.comandos import RegistrarFormulaComando
@@ -125,6 +126,58 @@ class FormulaEstadoRespuesta(EsquemaSalida):
 
 class EvaluacionPatenteRespuesta(FormulaEstadoRespuesta):
     ticket_evaluacion_id: str
+
+
+class PatenteEnConflictoSolicitud(EsquemaEntrada):
+    conflicto_id: str = Field(strict=True, pattern=r"^[0-9]{6}$")
+    titulo: str = Field(strict=True, min_length=1, max_length=60)
+
+    @classmethod
+    def mensaje_para_error(cls, error: ErrorDetails, datos: Any) -> str | None:
+        return mensajes.HU10_C4_5
+
+    @model_validator(mode="after")
+    def validar_patente(self) -> Self:
+        try:
+            PatenteEnConflicto(self.conflicto_id, self.titulo)
+        except SolicitudInvalidaError as exc:
+            raise error_de_negocio(exc.mensaje) from None
+        return self
+
+
+class DictamenPatenteSolicitud(EsquemaEntrada):
+    ticket_evaluacion_id: str = Field(strict=True, pattern=r"^tck-[0-9]{3,}$")
+    resultado: Literal["SIN_INFRACCION", "INFRACCION"]
+    patentes_en_conflicto: list[PatenteEnConflictoSolicitud] = Field(strict=True, max_length=50)
+
+    @classmethod
+    def mensaje_para_error(cls, error: ErrorDetails, datos: Any) -> str | None:
+        campo = error["loc"][0] if error["loc"] else ""
+        if campo == "ticketEvaluacionId":
+            valor = datos.get("ticketEvaluacionId") if isinstance(datos, dict) else None
+            return mensajes.HU10_C4_1 if valor is None or (isinstance(valor, str) and not valor.strip()) else mensajes.HU10_TICKET_INVALIDO
+        if campo == "resultado":
+            return mensajes.HU10_C4_2
+        if campo == "patentesEnConflicto":
+            if error["type"] == "too_long":
+                return mensajes.HU10_C4_6
+            return mensajes.HU10_C4_5 if len(error["loc"]) > 1 else mensajes.HU10_C4_7
+        return None
+
+    @model_validator(mode="after")
+    def validar_dictamen(self) -> Self:
+        try:
+            self.a_dictamen()
+        except SolicitudInvalidaError as exc:
+            raise error_de_negocio(exc.mensaje) from None
+        return self
+
+    def a_dictamen(self) -> DictamenPatente:
+        return DictamenPatente(
+            self.ticket_evaluacion_id,
+            self.resultado,
+            tuple(PatenteEnConflicto(p.conflicto_id, p.titulo) for p in self.patentes_en_conflicto),
+        )
 
 
 class ComponenteRegistradoRespuesta(EsquemaSalida):
