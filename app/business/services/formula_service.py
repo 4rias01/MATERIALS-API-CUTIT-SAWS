@@ -1,5 +1,7 @@
 """HU-05: registro transaccional de una fórmula, sin operaciones de Inventario."""
 
+import asyncio
+
 from app.business.domain import mensajes
 from app.business.domain.dictamen_patente import DictamenPatente
 from app.business.domain.enums import EstadoFormula, EstadoMaterial
@@ -9,7 +11,7 @@ from app.business.domain.mensajes import formatear
 from app.business.services.base import Resultado, ServicioBase, ahora, operacion_de_negocio
 from app.business.services.comandos import RegistrarFormulaComando
 from app.core.events import BusEventos
-from app.core.exceptions import ConflictoError, ErrorIntegridadDatos, RecursoNoEncontradoError, ReglaDeNegocioError
+from app.core.exceptions import ConflictoError, ErrorBaseDatos, ErrorIntegridadDatos, RecursoNoEncontradoError, ReglaDeNegocioError
 from app.infraestructure.interfaces import IAuditoriaRepository, IFormulaRepository, IMaterialRepository, IUnitOfWork
 from app.infraestructure.interfaces.patent_sweep_client import IPatentSweepClient
 from app.infraestructure.models import Formula, FormulaComponente
@@ -33,6 +35,14 @@ class FormulaService(ServicioBase):
         super().__init__(uow, auditoria, eventos)
         self._formulas = formulas
         self._materiales = materiales
+
+    @operacion_de_negocio("CONSULTAR_FORMULAS_APROBADAS", RECURSO, mensaje_error_bd=mensajes.HU11_ERROR_BD)
+    async def listar_aprobadas(self, pagina: int, tamano: int) -> tuple[list[Formula], int]:
+        try:
+            async with asyncio.timeout(5), self._uow:
+                return await self._formulas.listar_aprobadas(pagina, tamano)
+        except TimeoutError as exc:
+            raise ErrorBaseDatos("La consulta de fórmulas aprobadas excedió el tiempo permitido") from exc
 
     @operacion_de_negocio(OPERACION_REGISTRAR, RECURSO, mensaje_error_bd=mensajes.HU05_C8)
     async def registrar(self, comando: RegistrarFormulaComando) -> Resultado[Formula]:

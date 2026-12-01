@@ -1,8 +1,8 @@
 """Persistencia del registro de fórmulas con SQLAlchemy."""
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.infraestructure.interfaces.formula_repository import IFormulaRepository
 from app.infraestructure.models import SECUENCIA_FORMULA, Formula, FormulaComponente
@@ -34,3 +34,22 @@ class FormulaRepository(IFormulaRepository):
 
     async def siguiente_ticket(self) -> int:
         return int((await self._sesion.execute(select(SECUENCIA_TICKET.next_value()))).scalar_one())
+
+    async def listar_aprobadas(self, pagina: int, tamano: int) -> tuple[list[Formula], int]:
+        # Un cambio de estado concurrente no debe desajustar el total y la página.
+        await self._sesion.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        aprobada = Formula.estado == "APROBADA"
+        total = int((await self._sesion.execute(select(func.count()).select_from(Formula).where(aprobada))).scalar_one())
+        inicio = (pagina - 1) * tamano
+        if inicio >= total:
+            return [], total
+        consulta = (
+            select(Formula)
+            .where(aprobada)
+            .order_by(Formula.id_formula)
+            .offset(inicio)
+            .limit(tamano)
+            .options(joinedload(Formula.componentes).joinedload(FormulaComponente.material))
+        )
+        filas = await self._sesion.scalars(consulta)
+        return list(filas.unique()), total

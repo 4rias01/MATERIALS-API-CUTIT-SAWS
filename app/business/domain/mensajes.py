@@ -209,3 +209,10 @@ HU10_C5 = "La fórmula con ID '[id_formula]' no fue encontrada en el sistema"
 HU10_C6_1 = "Conflicto de trámite: La fórmula no se encuentra en estado EVALUANDO_PATENTE para recibir un dictamen"
 HU10_C6_2 = "Conflicto de trámite: El ticketEvaluacionId proporcionado no corresponde al trámite activo de la fórmula"
 HU10_C7 = "Error interno del servidor al procesar el dictamen legal. Por favor reintente más tarde"
+
+HU11_VACIO = "No hay fórmulas en estado APROBADA registradas."
+HU11_PAGINA = "El parámetro 'pagina' debe ser un entero mayor o igual a 1."
+HU11_TAMANO = "El parámetro 'tamanoPagina' debe ser un entero entre 1 y 100."
+HU11_ERROR_BD = (
+    "Error interno de comunicación con la base de datos al consultar las fórmulas aprobadas. Por favor, reintente más tarde"
+)

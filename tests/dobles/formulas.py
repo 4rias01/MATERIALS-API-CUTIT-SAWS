@@ -28,3 +28,8 @@ class FormulaRepositoryFalso(IFormulaRepository):
     async def siguiente_ticket(self) -> int:
         self._secuencia_ticket += 1
         return self._secuencia_ticket
+
+    async def listar_aprobadas(self, pagina: int, tamano: int) -> tuple[list[Formula], int]:
+        aprobadas = [f for _, f in sorted(self.formulas.items()) if f.estado == "APROBADA"]
+        inicio = (pagina - 1) * tamano
+        return aprobadas[inicio:inicio + tamano], len(aprobadas)

@@ -25,3 +25,7 @@ class IFormulaRepository(ABC):
     @abstractmethod
     async def siguiente_ticket(self) -> int:
         """Consecutivo del ticket de evaluación."""
+
+    @abstractmethod
+    async def listar_aprobadas(self, pagina: int, tamano: int) -> tuple[list[Formula], int]:
+        """Página de fórmulas con componentes y total de aprobadas en la misma lectura."""

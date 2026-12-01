@@ -150,6 +150,7 @@ async def test_metrics_expone_las_metricas_para_prometheus(cliente: httpx.AsyncC
 RUTAS = {
     ("get", "/health"): "200",
     ("post", "/materiales"): "201",
+    ("get", "/formulas/aprobadas"): "200",
     ("post", "/formulas"): "201",
     ("patch", "/formulas/{id}/descontinuar"): "200",
     ("post", "/formulas/{id}/evaluacion-patente"): "202",

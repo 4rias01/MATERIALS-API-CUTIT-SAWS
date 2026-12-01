@@ -1,8 +1,8 @@
 """Contratos de registro y transiciones de estado de fórmulas."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Literal, Self
+from typing import Any, ClassVar, Literal, Self
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_core import ErrorDetails
@@ -221,3 +221,60 @@ class FormulaRegistradaRespuesta(EsquemaSalida):
             ],
             mensaje=mensaje,
         )
+
+
+class ConsultaAprobadas(EsquemaEntrada):
+    pagina: int = Field(default=1, ge=1)
+    tamano_pagina: int = Field(default=50, ge=1, le=100)
+    mensajes_error: ClassVar = {
+        ("pagina", "*"): mensajes.HU11_PAGINA,
+        ("tamanoPagina", "*"): mensajes.HU11_TAMANO,
+    }
+
+    @field_validator("pagina", "tamano_pagina", mode="before")
+    @classmethod
+    def validar_entero(cls, valor: Any) -> Any:
+        if isinstance(valor, str) and not valor.removeprefix("+").isdecimal():
+            raise ValueError("Se esperaba un entero")
+        return valor
+
+
+class ComponenteAprobado(ComponenteRegistradoRespuesta):
+    material_id: str
+
+
+class FormulaAprobada(EsquemaSalida):
+    formula_id: str
+    nombre: str
+    aplicacion_tecnica: str
+    version: int
+    estado: Literal["APROBADA"]
+    fecha_ultima_actualizacion: datetime
+    componentes: list[ComponenteAprobado]
+
+    @classmethod
+    def desde_formula(cls, formula: Any) -> Self:
+        return cls(
+            formula_id=formula.id_formula,
+            nombre=formula.nombre,
+            aplicacion_tecnica=formula.aplicacion_tecnica,
+            version=formula.version,
+            estado=formula.estado,
+            fecha_ultima_actualizacion=formula.fecha_actualizacion.astimezone(UTC),
+            componentes=[
+                ComponenteAprobado(
+                    material_id=c.id_material, sku=c.material.sku, nombre=c.material.nombre,
+                    cantidad=c.cantidad, unidad_medida=UnidadMedida(c.material.unidad_medida),
+                )
+                for c in sorted(formula.componentes, key=lambda c: c.id_material)
+            ],
+        )
+
+
+class ListaFormulasAprobadas(EsquemaSalida):
+    pagina: int
+    tamano_pagina: int
+    total_registros: int
+    total_paginas: int
+    formulas: list[FormulaAprobada]
+    mensaje: str | None = None

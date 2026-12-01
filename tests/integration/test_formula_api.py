@@ -130,3 +130,46 @@ async def test_timeout_real_revierte_y_responde_mensaje_hu05(
     assert (r.status_code, r.json()["mensaje"]) == (500, mensajes.HU05_C8)
     assert await otra_sesion.scalar(select(func.count()).select_from(Formula)) == 0
     assert await otra_sesion.scalar(select(func.count()).select_from(FormulaComponente)) == 0
+
+
+async def test_hu11_consulta_composicion_paginada_y_estado_actual(cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession) -> None:
+    ruta = "/formulas/aprobadas"
+    vacia = await cliente_formula.get(ruta)
+    assert vacia.status_code == 200
+    assert vacia.json() == {
+        "pagina": 1, "tamanoPagina": 50, "totalRegistros": 0, "totalPaginas": 0,
+        "formulas": [], "mensaje": "No hay fórmulas en estado APROBADA registradas.",
+    }
+    for nombre in ("Primera", "Segunda", "Tercera"):
+        assert (await cliente_formula.post("/formulas", json=_cuerpo(nombre=nombre))).status_code == 201
+    primera, segunda, tercera = (await otra_sesion.scalars(select(Formula).order_by(Formula.id_formula))).all()
+    for formula in (tercera, primera):
+        formula.estado = "APROBADA"
+        formula.version = 2
+    await otra_sesion.commit()
+    antes = [(f.estado, f.version, f.fecha_actualizacion) for f in (primera, segunda, tercera)]
+
+    pagina = (await cliente_formula.get(ruta, params={"tamanoPagina": 1})).json()
+    assert (pagina["totalRegistros"], pagina["totalPaginas"], pagina["tamanoPagina"]) == (2, 2, 1)
+    assert pagina["formulas"] == [{
+        "formulaId": primera.id_formula, "nombre": "Primera", "aplicacionTecnica": "Corte de acero 1045",
+        "version": 2, "estado": "APROBADA", "fechaUltimaActualizacion": primera.fecha_actualizacion.isoformat().replace("+00:00", "Z"),
+        "componentes": [
+            {"materialId": "mat-001", "sku": "MP-00001", "nombre": "Acero", "cantidad": 2.125, "unidadMedida": "kg"},
+            {"materialId": "mat-002", "sku": "MP-00002", "nombre": "Tornillo", "cantidad": 3, "unidadMedida": "und"},
+        ],
+    }]
+    siguiente = (await cliente_formula.get(ruta, params={"pagina": 2, "tamanoPagina": 1})).json()
+    assert [f["formulaId"] for f in siguiente["formulas"]] == [tercera.id_formula]
+    fuera = await cliente_formula.get(ruta, params={"pagina": 3, "tamanoPagina": 1})
+    assert fuera.status_code == 200
+    assert fuera.json() == {"pagina": 3, "tamanoPagina": 1, "totalRegistros": 2, "totalPaginas": 2, "formulas": []}
+    for formula, original in zip((primera, segunda, tercera), antes, strict=True):
+        await otra_sesion.refresh(formula)
+        assert (formula.estado, formula.version, formula.fecha_actualizacion) == original
+
+    primera.estado = "DESCONTINUADA"
+    await otra_sesion.commit()
+    actuales = (await cliente_formula.get(ruta, params={"tamanoPagina": 100})).json()
+    assert actuales["totalRegistros"] == actuales["totalPaginas"] == 1
+    assert [f["formulaId"] for f in actuales["formulas"]] == [tercera.id_formula]
