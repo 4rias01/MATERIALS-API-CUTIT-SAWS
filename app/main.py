@@ -30,6 +30,7 @@ from app.core.metrics import configurar_metricas, contar_evento
 from app.core.openapi import DESCRIPCION, ETIQUETAS, ajustar_openapi
 from app.infraestructure.clients import CircuitBreaker, InventarioClient
 from app.infraestructure.clients.inventario_client import SERVICIO as SERVICIO_INVENTARIO
+from app.infraestructure.clients.patent_sweep_client import PatentSweepClient
 from app.infraestructure.database import crear_fabrica_sesiones, crear_motor
 
 logger = logging.getLogger("app")
@@ -59,6 +60,7 @@ async def ciclo_de_vida(app: FastAPI) -> AsyncIterator[None]:
             http, config, CircuitBreaker(SERVICIO_INVENTARIO, config.cb_umbral_fallos, config.cb_tiempo_abierto_s)
         ),
     }
+    app.state.patent_sweep = PatentSweepClient(http, config)
     app.state.bus_eventos = crear_bus_eventos()
     logger.info(
         "API iniciada",

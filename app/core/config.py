@@ -58,8 +58,8 @@ class Configuracion(BaseSettings):
     # Ruta base definida en el backlog para HU-03 c4 (PATCH /inventario/articulos/{codigo}).
     # El cliente agrega ``/{codigo}`` al construir la URL.
     inventario_ruta_articulos: str = "/inventario/articulos"
-    # Aún sin uso: se configura desde ya para el despliegue.
     patent_sweep_url: str | None = None
+    patent_sweep_ruta_evaluacion: str = Field(default="", pattern=r"^(?:/[^/].*)?$")
     # Circuit Breaker de cada cliente: fallos seguidos para abrir y segundos que permanece abierto.
     cb_umbral_fallos: int = Field(default=5, ge=1)
     cb_tiempo_abierto_s: float = Field(default=30.0, gt=0)

@@ -21,6 +21,7 @@ class Formula(Base):
     id_formula: Mapped[str] = mapped_column(String(11), primary_key=True)
     nombre: Mapped[str] = mapped_column(String(80))
     aplicacion_tecnica: Mapped[str] = mapped_column(String(200))
+    ticket_evaluacion_id: Mapped[str | None] = mapped_column(String(23), unique=True)
     version: Mapped[int] = mapped_column()
     estado: Mapped[str] = mapped_column(String(25))
     fecha_registro: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

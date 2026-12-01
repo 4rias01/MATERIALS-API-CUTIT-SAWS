@@ -172,3 +172,20 @@ def formatear(plantilla: str, valores: Mapping[str, object] | None = None, /, **
     if faltantes:
         raise KeyError(f"Faltan valores para los marcadores {faltantes}")
     return _MARCADOR.sub(lambda m: str(datos[m.group(1)]), plantilla)
+
+# HU-08 y HU-09. Transiciones de estado de fórmulas.
+HU08_SOLICITUD_INVALIDA = "La solicitud contiene parámetros o un formato no válido. Por favor, verifique e intente nuevamente."
+HU08_NO_ENCONTRADA = "La fórmula solicitada no fue encontrada en el catálogo."
+HU08_ESTADO_INVALIDO = "No es posible descontinuar la fórmula debido a que se encuentra en un estado no permitido."
+HU08_ERROR_BD = "Error interno de conexión con la base de datos. Por favor reintente más tarde"
+
+HU09_EXITO = "Solicitud enviada al departamento de patentes exitosamente. Ticket asignado: [ticketEvaluacionId]"
+HU09_NO_ENCONTRADA = "La fórmula solicitada con el identificador de búsqueda no existe en el sistema"
+HU09_ESTADO_INVALIDO = (
+    "La fórmula no se encuentra en estado BORRADOR. El estado actual es '[EstadoActual]' y no permite solicitar evaluación"
+)
+HU09_MATERIAL_INACTIVO = (
+    "No se puede evaluar la fórmula: el material '[NombreMaterial]' está INACTIVO. Debe actualizar los componentes de la mezcla"
+)
+HU09_ERROR_EXTERNO = "Error de comunicación con el servicio del departamento de patentes. Por favor reintente más tarde"
+HU09_ERROR_BD = "Error interno de conexión con la base de datos al solicitar la evaluación de patente. Por favor reintente más tarde"

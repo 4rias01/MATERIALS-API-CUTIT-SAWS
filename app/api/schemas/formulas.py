@@ -1,4 +1,4 @@
-"""Contrato de POST /formulas (HU-05)."""
+"""Contratos de registro y transiciones de estado de fórmulas."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -115,6 +115,16 @@ class FormulaCrearSolicitud(EsquemaEntrada):
         return RegistrarFormulaComando(
             self.nombre, self.aplicacion_tecnica, tuple(ComponenteFormula(c.material_id, c.cantidad) for c in self.componentes)
         )
+
+
+class FormulaEstadoRespuesta(EsquemaSalida):
+    formula_id: str
+    estado: EstadoFormula
+    mensaje: str
+
+
+class EvaluacionPatenteRespuesta(FormulaEstadoRespuesta):
+    ticket_evaluacion_id: str
 
 
 class ComponenteRegistradoRespuesta(EsquemaSalida):
