@@ -32,6 +32,7 @@ from app.infraestructure.interfaces import (
     IMaterialRepository,
     IUnitOfWork,
 )
+from app.infraestructure.interfaces.patent_sweep_client import IPatentSweepClient
 from app.infraestructure.repositories import AuditoriaRepository, FormulaRepository, MaterialRepository
 from app.infraestructure.unit_of_work import UnitOfWork
 
@@ -53,6 +54,10 @@ def obtener_clientes_externos(request: Request) -> Mapping[str, IClienteExterno]
 
 def obtener_cliente_inventario(request: Request) -> IInventarioClient:
     return request.app.state.clientes_externos[SERVICIO_INVENTARIO]
+
+
+def obtener_cliente_patent_sweep(request: Request) -> IPatentSweepClient:
+    return request.app.state.patent_sweep
 
 
 # --- Por petición -----------------------------------------------------------------------

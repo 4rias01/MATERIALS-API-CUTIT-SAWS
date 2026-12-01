@@ -158,11 +158,43 @@ con rollback y traceId. Fórmula, componentes y auditoría se guardan en una sol
 
 La migración `0004` agrega `formula`, `formula_componente` y `seq_formula`, sin modificar
 los datos de materiales. El downgrade elimina únicamente las tablas y secuencia de HU-05.
-No se implementan consultas, edición, descontinuación ni evaluación de patentes.
+La HU-08 publica `PATCH /formulas/{id}/descontinuar`. La HU-09 publica
+`POST /formulas/{id}/evaluacion-patente`, asigna un ticket y deja la fórmula en
+`EVALUANDO_PATENTE` cuando Patent Sweep responde `202`. Para habilitar la evaluación,
+aplica la migración `0005` y configura el destino acordado con Patent Sweep.
 
 ```bash
 pytest tests/hu/test_hu05_registrar_formula.py
 pytest tests/integration/test_formula_api.py  # requiere TEST_DATABASE_URL
+```
+
+### Dictamen legal de patente (HU-10)
+
+`POST /formulas/{id}/dictamen-patente` recibe el resultado de Patentes para una fórmula
+en `EVALUANDO_PATENTE` y con el ticket activo coincidente:
+
+```json
+{
+  "ticketEvaluacionId": "tck-001",
+  "resultado": "INFRACCION",
+  "patentesEnConflicto": [{"conflictoId": "001234", "titulo": "Método de corte 123"}]
+}
+```
+
+`SIN_INFRACCION` exige el arreglo vacío y deja la fórmula `APROBADA`. `INFRACCION`
+exige entre 1 y 50 patentes y la deja `RECHAZADA_POR_INFRACCION`. Cada patente requiere
+un `conflictoId` de seis dígitos en una cadena y un título alfanumérico de 1 a 60 caracteres.
+Responde 200 con `formulaId`, `ticketEvaluacionId`, `estado` y el mensaje del backlog;
+400 por contrato inválido, 404 por fórmula inexistente o ID inválido, 409 por estado
+o ticket incompatible y 500 por fallo de BD, con rollback y `traceId`.
+
+La migración `0006` agrega `formula.dictamen_legal` (JSONB). Aplicar `alembic upgrade head`
+antes de iniciar la API. Estado, dictamen completo y auditoría se confirman en una misma
+transacción; la fila se bloquea para impedir que dos dictámenes sobrescriban el resultado.
+
+```bash
+pytest tests/hu/test_hu10_dictamen_patente.py
+pytest tests/integration/test_dictamen_patente_hu10.py  # requiere TEST_DATABASE_URL
 ```
 
 ### API en Python, base de datos en Docker (para desarrollar)
@@ -306,7 +338,8 @@ alembic check                                 # falla si modelos y migraciones d
 | Contrato del alta | Publicado en `/v3/api-docs` de Inventario: el SKU se lee de `articulo.codigo` |
 | Por acordar | Código HTTP y cuerpo del nombre repetido, y `PATCH /inventario/articulos/{codigo}` (HU-03 c4), que Inventario aún no publica |
 
-Patent Sweep aún no tiene cliente: se crea con HU-09 (su URL ya se configura con `PATENT_SWEEP_URL`).
+El cliente de Patent Sweep usa `PATENT_SWEEP_URL` como URL base y
+`PATENT_SWEEP_RUTA_EVALUACION` como ruta del POST externo.
 
 Todo cliente hereda de `ClienteHttpBase` (`app/infraestructure/clients/base.py`), así que sus
 llamadas salientes tienen timeout total de 5 s, circuit breaker (5 fallos seguidos
