@@ -1,4 +1,4 @@
-"""HU-05: registro transaccional de una fórmula, sin operaciones de Inventario."""
+"""Registro, modificación y transiciones de estado de fórmulas."""
 
 import asyncio
 
@@ -17,6 +17,8 @@ from app.infraestructure.interfaces.patent_sweep_client import IPatentSweepClien
 from app.infraestructure.models import Formula, FormulaComponente
 
 OPERACION_REGISTRAR = "REGISTRAR_FORMULA"
+OPERACION_ACTUALIZAR = "ACTUALIZAR_FORMULA"
+OPERACION_CARGAR_EDICION = "CARGAR_EDICION_FORMULA"
 RECURSO = "formula"
 DESCONTINUAR = "DESCONTINUAR_FORMULA"
 EVALUAR = "SOLICITAR_EVALUACION_PATENTE"
@@ -77,6 +79,62 @@ class FormulaService(ServicioBase):
         self._publicar(TipoEvento.FORMULA_REGISTRADA, formulaId=formula.id_formula)
         return Resultado(formula, formatear(mensajes.HU05_C6_2, {"Nombre": formula.nombre, "form-NNN": formula.id_formula}))
 
+
+    @operacion_de_negocio(OPERACION_CARGAR_EDICION, RECURSO, mensaje_error_bd=mensajes.HU07_ERROR_BD, auditar=False)
+    async def cargar_edicion(self, identificador: str) -> Formula:
+        try:
+            async with asyncio.timeout(5), self._uow:
+                return self._validar_edicion(await self._formulas.obtener_por_id(identificador))
+        except TimeoutError as exc:
+            raise ErrorBaseDatos("Se agotó el tiempo para cargar la edición de la fórmula") from exc
+
+    @operacion_de_negocio(OPERACION_ACTUALIZAR, RECURSO, mensaje_error_bd=mensajes.HU07_ERROR_BD, parametro_id="identificador")
+    async def actualizar(self, identificador: str, comando: RegistrarFormulaComando) -> Resultado[Formula]:
+        try:
+            async with asyncio.timeout(5), self._uow:
+                formula = self._validar_edicion(await self._formulas.obtener_para_actualizar(identificador))
+                # Bloquear los materiales en orden estable evita que cambien de estado durante la actualización.
+                materiales = {
+                    id_material: await self._materiales.obtener_por_id(id_material, para_actualizar=True)
+                    for id_material in sorted(c.material_id for c in comando.componentes)
+                }
+                validar_materiales(
+                    comando.componentes, [materiales[c.material_id] for c in comando.componentes], para_actualizacion=True,
+                )
+                if await self._formulas.existe_nombre(comando.nombre, excluir_id=identificador):
+                    raise _nombre_ya_registrado(comando.nombre)
+
+                actuales = {c.id_material: c for c in formula.componentes}
+                componentes = []
+                for dato in comando.componentes:
+                    componente = actuales.get(dato.material_id)
+                    if componente is None:
+                        componente = FormulaComponente(id_material=dato.material_id, material=materiales[dato.material_id])
+                    componente.cantidad = dato.cantidad
+                    componentes.append(componente)
+                formula.componentes = componentes
+                formula.nombre = comando.nombre
+                formula.aplicacion_tecnica = comando.aplicacion_tecnica
+                formula.version += 1
+                formula.estado = EstadoFormula.BORRADOR.value
+                formula.fecha_actualizacion = ahora()
+                self._auditar(OPERACION_ACTUALIZAR, RECURSO, identificador, 200)
+                await self._uow.commit()
+        except TimeoutError as exc:
+            raise ErrorBaseDatos("Se agotó el tiempo para actualizar la fórmula") from exc
+        except ErrorIntegridadDatos as exc:
+            if exc.restriccion != "uq_formula_nombre_lower":
+                raise
+            raise _nombre_ya_registrado(comando.nombre) from exc
+        return Resultado(formula, mensajes.HU07_EXITO)
+
+    @staticmethod
+    def _validar_edicion(formula: Formula | None) -> Formula:
+        if formula is None:
+            raise RecursoNoEncontradoError(mensajes.HU07_NO_ENCONTRADA)
+        if formula.estado not in (EstadoFormula.BORRADOR, EstadoFormula.RECHAZADA_POR_INFRACCION):
+            raise ConflictoError(mensajes.HU07_ESTADO_INVALIDO)
+        return formula
 
     @operacion_de_negocio(DESCONTINUAR, RECURSO, mensaje_error_bd=mensajes.HU08_ERROR_BD, parametro_id="identificador")
     async def descontinuar(self, identificador: str) -> Resultado[Formula]:

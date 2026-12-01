@@ -11,8 +11,10 @@ from app.api.schemas.formulas import (
     ConsultaAprobadas,
     DictamenPatenteSolicitud,
     EvaluacionPatenteRespuesta,
+    FormulaActualizarSolicitud,
     FormulaAprobada,
     FormulaCrearSolicitud,
+    FormulaEdicionRespuesta,
     FormulaEstadoRespuesta,
     FormulaRegistradaRespuesta,
     ListaFormulasAprobadas,
@@ -54,6 +56,35 @@ async def listar_aprobadas(consulta: Annotated[ConsultaAprobadas, Query()], serv
 )
 async def registrar_formula(solicitud: FormulaCrearSolicitud, servicio: Servicio) -> FormulaRegistradaRespuesta:
     resultado = await servicio.registrar(solicitud.a_comando())
+    return FormulaRegistradaRespuesta.con_mensaje(resultado.datos, resultado.mensaje or "")
+
+
+def _id_para_edicion(id: str) -> str:
+    if not ID_FORMULA.fullmatch(id):
+        raise RecursoNoEncontradoError(mensajes.HU07_NO_ENCONTRADA)
+    return id
+
+
+IdParaEdicion = Annotated[str, Depends(_id_para_edicion)]
+
+
+@router.get(
+    "/{id}/edicion",
+    summary="Cargar los datos para modificar una fórmula (HU-07)",
+    responses=respuestas_error(404, 409, 500),
+)
+async def cargar_edicion(id: IdParaEdicion, servicio: Servicio) -> FormulaEdicionRespuesta:
+    return FormulaEdicionRespuesta.desde_formula(await servicio.cargar_edicion(id))
+
+
+@router.put(
+    "/{id}",
+    summary="Modificar una fórmula (HU-07)",
+    description="Actualiza el nombre, la aplicación técnica y la composición. Solo admite fórmulas en BORRADOR o rechazadas.",
+    responses=respuestas_error(400, 404, 409, 422, 500),
+)
+async def actualizar_formula(id: IdParaEdicion, solicitud: FormulaActualizarSolicitud, servicio: Servicio) -> FormulaRegistradaRespuesta:
+    resultado = await servicio.actualizar(id, solicitud.a_comando())
     return FormulaRegistradaRespuesta.con_mensaje(resultado.datos, resultado.mensaje or "")
 
 

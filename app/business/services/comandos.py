@@ -34,7 +34,7 @@ class ActualizarMaterialComando:
 
 @dataclass(frozen=True, slots=True)
 class RegistrarFormulaComando:
-    """HU-05: POST /formulas. Valida también las llamadas ajenas a la API."""
+    """Datos de escritura de una fórmula (HU-05 y HU-07), validados también fuera de la API."""
 
     nombre: str
     aplicacion_tecnica: str
