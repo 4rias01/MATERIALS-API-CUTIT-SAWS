@@ -168,6 +168,35 @@ pytest tests/hu/test_hu05_registrar_formula.py
 pytest tests/integration/test_formula_api.py  # requiere TEST_DATABASE_URL
 ```
 
+### Dictamen legal de patente (HU-10)
+
+`POST /formulas/{id}/dictamen-patente` recibe el resultado de Patentes para una fórmula
+en `EVALUANDO_PATENTE` y con el ticket activo coincidente:
+
+```json
+{
+  "ticketEvaluacionId": "tck-001",
+  "resultado": "INFRACCION",
+  "patentesEnConflicto": [{"conflictoId": "001234", "titulo": "Método de corte 123"}]
+}
+```
+
+`SIN_INFRACCION` exige el arreglo vacío y deja la fórmula `APROBADA`. `INFRACCION`
+exige entre 1 y 50 patentes y la deja `RECHAZADA_POR_INFRACCION`. Cada patente requiere
+un `conflictoId` de seis dígitos en una cadena y un título alfanumérico de 1 a 60 caracteres.
+Responde 200 con `formulaId`, `ticketEvaluacionId`, `estado` y el mensaje del backlog;
+400 por contrato inválido, 404 por fórmula inexistente o ID inválido, 409 por estado
+o ticket incompatible y 500 por fallo de BD, con rollback y `traceId`.
+
+La migración `0006` agrega `formula.dictamen_legal` (JSONB). Aplicar `alembic upgrade head`
+antes de iniciar la API. Estado, dictamen completo y auditoría se confirman en una misma
+transacción; la fila se bloquea para impedir que dos dictámenes sobrescriban el resultado.
+
+```bash
+pytest tests/hu/test_hu10_dictamen_patente.py
+pytest tests/integration/test_dictamen_patente_hu10.py  # requiere TEST_DATABASE_URL
+```
+
 ### API en Python, base de datos en Docker (para desarrollar)
 
 ```bash
