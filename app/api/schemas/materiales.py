@@ -284,6 +284,18 @@ class MaterialActualizadoRespuesta(MaterialRespuesta):
         return cls(**_campos(material), mensaje=mensaje)
 
 
+class MaterialInhabilitadoRespuesta(EsquemaSalida):
+    """ID, estado y mensaje del material inhabilitado (HU-04 c2: 200)."""
+
+    material_id: str = Field(examples=["mat-001"])
+    estado: EstadoMaterial = Field(examples=["INACTIVO"])
+    mensaje: str = Field(examples=["Material 'mat-001' inhabilitado exitosamente"])
+
+    @classmethod
+    def con_mensaje(cls, material: Any, mensaje: str) -> Self:
+        return cls(material_id=material.id_material, estado=EstadoMaterial(material.estado), mensaje=mensaje)
+
+
 def _campos(material: Any) -> dict[str, Any]:
     return {
         "material_id": material.id_material,

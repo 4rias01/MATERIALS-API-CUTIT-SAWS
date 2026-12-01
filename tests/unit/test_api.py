@@ -161,7 +161,7 @@ RUTAS = {
     ("get", "/materiales/buscar"): "200",
     ("get", "/materiales/{id_material}"): "200",
     ("put", "/materiales/{id_material}"): "200",
-    ("delete", "/materiales/{id_material}"): "204",
+    ("delete", "/materiales/{id_material}"): "200",
 }
 
 

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.infraestructure.interfaces.material_repository import FiltrosMaterial, IMaterialRepository
-from app.infraestructure.models import SECUENCIA_MATERIAL, Material
+from app.infraestructure.models import SECUENCIA_MATERIAL, Formula, FormulaComponente, Material
 
 
 def _escapar_like(texto: str) -> str:
@@ -78,5 +78,10 @@ class MaterialRepository(IMaterialRepository):
         self._sesion.add(material)
         await self._sesion.flush()  # INSERT dentro de la transacción: las restricciones se verifican ya
 
-    async def eliminar(self, material: Material) -> None:
-        await self._sesion.delete(material)
+    async def pertenece_a_formulas(self, id_material: str, estados: Sequence[str]) -> bool:
+        condicion = (
+            (FormulaComponente.id_material == id_material)
+            & (FormulaComponente.id_formula == Formula.id_formula)
+            & Formula.estado.in_(list(estados))
+        )
+        return bool(await self._sesion.scalar(select(exists().where(condicion))))

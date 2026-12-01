@@ -42,7 +42,7 @@ def test_formatear_avisa_si_falta_un_valor() -> None:
 
 def test_marcadores() -> None:
     assert mensajes.marcadores(PLANTILLA) == ["Nombre", "SKU"]
-    assert mensajes.marcadores(mensajes.MATERIAL_NO_ENCONTRADO) == ["id"]
+    assert mensajes.marcadores(mensajes.HU04_C4) == ["id_material"]
 
 
 def test_valor_invalido_lleva_campo_motivo_y_valor() -> None:

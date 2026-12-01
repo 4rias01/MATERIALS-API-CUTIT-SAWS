@@ -222,3 +222,19 @@ async def test_hu11_consulta_composicion_paginada_y_estado_actual(cliente_formul
     actuales = (await cliente_formula.get(ruta, params={"tamanoPagina": 100})).json()
     assert actuales["totalRegistros"] == actuales["totalPaginas"] == 1
     assert [f["formulaId"] for f in actuales["formulas"]] == [tercera.id_formula]
+
+
+async def test_hu04_material_en_formula_vigente_no_se_inhabilita_hasta_descontinuarla(
+    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession
+) -> None:
+    assert (await cliente_formula.post("/formulas", json=_cuerpo())).status_code == 201
+
+    r = await cliente_formula.delete("/materiales/mat-001")
+    assert (r.status_code, r.json()["mensaje"]) == (409, mensajes.HU04_C5)
+
+    assert (await cliente_formula.patch("/formulas/form-001/descontinuar")).status_code == 200
+    r = await cliente_formula.delete("/materiales/mat-001")
+    assert r.status_code == 200
+    estados = (await otra_sesion.execute(text("SELECT id_material, estado FROM material ORDER BY id_material"))).all()
+    assert [tuple(fila) for fila in estados] == [("mat-001", "INACTIVO"), ("mat-002", "ACTIVO")]
+

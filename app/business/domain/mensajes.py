@@ -156,14 +156,29 @@ HU03_C9 = "No se pueden modificar materiales en estado INACTIVO. Debe reactivar 
 # c10 · 500
 HU03_C10 = "Error interno al actualizar el material. La transacción fue cancelada"
 
+# HU-04 · Inhabilitar material (borrado lógico) ------------------------------------------
+# c2 · 200 · marcadores: [id_material]
+HU04_C2 = "Material '[id_material]' inhabilitado exitosamente"
+# c3 · 400
+HU04_C3 = "La solicitud de inhabilitación contiene parámetros o una estructura no válida"
+# c4 · 404 · marcadores: [id_material]
+HU04_C4 = "El material solicitado con ID '[id_material]' no fue encontrado en el catálogo"
+# c5 · 409
+HU04_C5 = (
+    "El material no puede inhabilitarse porque pertenece a fórmulas vigentes "
+    "(en estado Borrador, Evaluando Patente o Aprobada)"
+)
+# c6 · 409 · marcadores: [id_material]
+HU04_C6 = "El material '[id_material]' ya se encuentra en estado INACTIVO"
+# c7 · 500
+HU04_C7 = "Error de comunicación con la base de datos al inhabilitar el material. Por favor reintente más tarde"
+
 # CRUD básico de materiales ----------------------------------------------------------------
 # No están en el backlog: son los del CRUD de ejemplo (equivalente al de profesores del dojo).
 # El alta (POST /materiales) ya no es del CRUD: la cubre HU-01 con sus propios mensajes.
 
 # 400 · marcadores: [campo]
 MATERIAL_CAMPO_INVALIDO = "El campo '[campo]' es obligatorio o no tiene un formato válido."
-# 404 · marcadores: [id]
-MATERIAL_NO_ENCONTRADO = "Material con id [id] no encontrado"
 # 409 · marcadores: [nombre]
 MATERIAL_NOMBRE_DUPLICADO = "Ya existe un material con el nombre: [nombre]"
 # 500

@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.api.dependencies import obtener_cliente_inventario
+from app.core.exceptions import ErrorBaseDatos
 from app.infraestructure.models import Auditoria, Material
 from app.infraestructure.repositories import MaterialRepository
 from app.infraestructure.unit_of_work import UnitOfWork
@@ -202,21 +203,45 @@ async def test_put_con_el_nombre_de_otro_material_responde_409(cliente: httpx.As
     assert r.status_code == 409
 
 
-# ── Eliminar ───────────────────────────────────────────────────────────────────
+# ── Inhabilitar (HU-04) ────────────────────────────────────────────────────────
 
 
-async def test_delete_elimina_material_y_responde_204(cliente: httpx.AsyncClient, sesion: AsyncSession) -> None:
+async def test_delete_inhabilita_sin_borrar_y_audita(cliente: httpx.AsyncClient, sesion: AsyncSession, otra_sesion: AsyncSession) -> None:
     guardado = await guardar(sesion, 1, "Acero")
 
     r = await cliente.delete(f"{URL}/{guardado.id_material}")
 
-    assert r.status_code == 204
-    assert (await cliente.get(f"{URL}/{guardado.id_material}")).status_code == 404
+    assert r.status_code == 200
+    assert r.json()["estado"] == "INACTIVO"
+    persistido = await otra_sesion.get(Material, guardado.id_material)
+    assert persistido is not None  # borrado lógico: la fila sigue en la base
+    assert persistido.estado == "INACTIVO"
+    assert persistido.fecha_actualizacion > guardado.fecha_actualizacion
+    auditoria = (await otra_sesion.scalars(select(Auditoria).where(Auditoria.operacion == "INHABILITAR_MATERIAL"))).all()
+    assert [(a.recurso_id, a.resultado_http) for a in auditoria] == [("mat-001", 200)]
 
 
 async def test_delete_material_inexistente_responde_404(cliente: httpx.AsyncClient) -> None:
     r = await cliente.delete(f"{URL}/mat-999")
     assert r.status_code == 404
+
+
+async def test_delete_con_fallo_en_el_commit_conserva_el_estado(
+    cliente: httpx.AsyncClient, sesion: AsyncSession, otra_sesion: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guardado = await guardar(sesion, 1, "Acero")
+
+    async def commit_fallido(self: UnitOfWork) -> None:
+        raise ErrorBaseDatos("timeout simulado después del UPDATE")
+
+    monkeypatch.setattr(UnitOfWork, "commit", commit_fallido)
+
+    r = await cliente.delete(f"{URL}/{guardado.id_material}")
+
+    assert r.status_code == 500
+    persistido = await otra_sesion.get(Material, guardado.id_material)
+    assert persistido is not None
+    assert persistido.estado == "ACTIVO"
 
 
 # ── Buscar por nombre ──────────────────────────────────────────────────────────

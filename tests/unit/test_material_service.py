@@ -174,28 +174,40 @@ async def test_actualizar_con_nombre_guardado_a_la_vez_por_otra_peticion_lanza_c
         await servicio.actualizar("mat-001", datos_material("Cobre"))
 
 
-# ── Eliminar ───────────────────────────────────────────────────────────────────
+# ── Inhabilitar (HU-04) ────────────────────────────────────────────────────────
 
 
-async def test_eliminar_material_existente_lo_borra(servicio: MaterialService, repositorio: AsyncMock, uow: UnitOfWorkFalsa) -> None:
+async def test_inhabilitar_cambia_el_estado_sin_borrar(servicio: MaterialService, repositorio: AsyncMock, uow: UnitOfWorkFalsa) -> None:
     material = un_material(1)
     repositorio.obtener_por_id.return_value = material
+    repositorio.pertenece_a_formulas.return_value = False
 
-    await servicio.eliminar("mat-001")
+    resultado = await servicio.inhabilitar("mat-001")
 
-    # Se pidió al repositorio borrar exactamente ese material y se confirmó
-    repositorio.eliminar.assert_awaited_once_with(material)
+    # Borrado lógico: el material se bloquea, pasa a INACTIVO y se confirma; nada se borra.
+    repositorio.obtener_por_id.assert_awaited_once_with("mat-001", para_actualizar=True)
+    assert (material.estado, resultado.mensaje) == ("INACTIVO", "Material 'mat-001' inhabilitado exitosamente")
     assert uow.confirmaciones == 1
 
 
-async def test_eliminar_material_inexistente_lanza_no_encontrado(servicio: MaterialService, repositorio: AsyncMock) -> None:
+async def test_inhabilitar_consulta_solo_las_formulas_vigentes(servicio: MaterialService, repositorio: AsyncMock) -> None:
+    repositorio.obtener_por_id.return_value = un_material(1)
+    repositorio.pertenece_a_formulas.return_value = True
+
+    with pytest.raises(ConflictoError):
+        await servicio.inhabilitar("mat-001")
+
+    _, estados = repositorio.pertenece_a_formulas.await_args.args
+    assert set(estados) == {"BORRADOR", "EVALUANDO_PATENTE", "APROBADA"}
+
+
+async def test_inhabilitar_material_inexistente_lanza_no_encontrado(servicio: MaterialService, repositorio: AsyncMock) -> None:
     repositorio.obtener_por_id.return_value = None
 
     with pytest.raises(RecursoNoEncontradoError):
-        await servicio.eliminar("mat-099")
+        await servicio.inhabilitar("mat-099")
 
-    # Si no existe, eliminar() no debe llamarse nunca
-    repositorio.eliminar.assert_not_awaited()
+    repositorio.pertenece_a_formulas.assert_not_awaited()
 
 
 # ── Consultas ──────────────────────────────────────────────────────────────────
