@@ -1,6 +1,7 @@
 """HU-05 contra PostgreSQL: persistencia, restricciones, rollback y concurrencia."""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from decimal import Decimal
 from unittest.mock import Mock
@@ -10,9 +11,10 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.api.dependencies import obtener_repositorio_auditoria
+from app.api.dependencies import obtener_cliente_patent_sweep, obtener_repositorio_auditoria
 from app.business.domain import mensajes
 from app.core.exceptions import ErrorBaseDatos
+from app.infraestructure.clients.patent_sweep_client import PatentSweepClient
 from app.infraestructure.interfaces import IAuditoriaRepository
 from app.infraestructure.models import Auditoria, Formula, FormulaComponente
 from app.infraestructure.repositories import FormulaRepository, MaterialRepository
@@ -21,6 +23,37 @@ from app.main import crear_app
 from tests.conftest import configuracion_de_prueba
 from tests.fabricas import un_material
 from tests.hu.test_hu05_registrar_formula import _cuerpo
+
+
+async def test_transiciones_persisten_y_patentes_recibe_una_solicitud(
+    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession
+) -> None:
+    assert (await cliente_formula.post("/formulas", json=_cuerpo())).status_code == 201
+    assert (await cliente_formula.post("/formulas", json=_cuerpo(nombre="Otra mezcla"))).status_code == 201
+    solicitudes = []
+
+    def aceptar(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/recepcion"
+        assert request.headers["X-Trace-Id"]
+        solicitudes.append(json.loads(request.content))
+        return httpx.Response(202)
+
+    app = cliente_formula._transport.app
+    config = configuracion_de_prueba(patent_sweep_url="http://patentes.prueba", patent_sweep_ruta_evaluacion="/recepcion")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(aceptar)) as http:
+        app.dependency_overrides[obtener_cliente_patent_sweep] = lambda: PatentSweepClient(http, config)
+        ruta = "/formulas/form-001/evaluacion-patente"
+        respuestas = await asyncio.gather(cliente_formula.post(ruta), cliente_formula.post(ruta))
+    assert sorted(r.status_code for r in respuestas) == [202, 409]
+    assert len(solicitudes) == 1
+    assert solicitudes[0]["ticketEvaluacionId"] == "tck-001"
+    assert solicitudes[0]["componentes"][0]["cantidad"] == 2.125 or solicitudes[0]["componentes"][1]["cantidad"] == 2.125
+    assert (await cliente_formula.patch("/formulas/form-002/descontinuar")).status_code == 200
+    formulas = (await otra_sesion.scalars(select(Formula).order_by(Formula.id_formula))).all()
+    assert [(f.estado, f.ticket_evaluacion_id) for f in formulas] == [
+        ("EVALUANDO_PATENTE", "tck-001"),
+        ("DESCONTINUADA", None),
+    ]
 
 
 @pytest.fixture
@@ -38,9 +71,7 @@ async def cliente_formula(motor: AsyncEngine, url_base_datos: str) -> AsyncItera
         yield cliente
 
 
-async def test_registro_persiste_formula_componentes_y_auditoria(
-    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession
-) -> None:
+async def test_registro_persiste_formula_componentes_y_auditoria(cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession) -> None:
     r = await cliente_formula.post("/formulas", json=_cuerpo())
     assert r.status_code == 201, r.json()
     formula = (await otra_sesion.scalars(select(Formula))).one()

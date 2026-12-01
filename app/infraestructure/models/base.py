@@ -21,6 +21,7 @@ class Base(DeclarativeBase):
 # que se revierte no se reutiliza (puede haber saltos en la numeración).
 SECUENCIA_MATERIAL = Sequence("seq_material", metadata=Base.metadata)
 SECUENCIA_FORMULA = Sequence("seq_formula", metadata=Base.metadata)
+SECUENCIA_TICKET = Sequence("seq_ticket_evaluacion", metadata=Base.metadata)
 
 
 def lista_sql(valores: tuple[str, ...]) -> str:

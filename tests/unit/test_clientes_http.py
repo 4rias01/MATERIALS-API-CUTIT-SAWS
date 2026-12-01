@@ -220,7 +220,8 @@ async def test_registrar_materia_prima_devuelve_el_codigo_de_articulo() -> None:
 
     def manejador(peticion: httpx.Request) -> httpx.Response:
         recibidas.append(peticion)
-        return httpx.Response(201, json={"codigo": "MP-00007"})
+        # Contrato publicado por Inventario (/v3/api-docs): RegistroArticuloDto.
+        return httpx.Response(200, json={"mensaje": "Registrado", "articulo": {"codigo": "MP-00007", "tipo": "MATERIA_PRIMA"}})
 
     cliente = _inventario(manejador)
     assert isinstance(cliente, IInventarioClient)
@@ -239,7 +240,16 @@ async def test_nombre_duplicado_en_inventario() -> None:
 
 @pytest.mark.parametrize(
     "respuesta",
-    [httpx.Response(201, json={}), httpx.Response(201, json={"codigo": 7}), httpx.Response(400, json={"mensaje": "x"})],
+    [
+        httpx.Response(200, json={}),
+        httpx.Response(200, json={"articulo": None}),
+        httpx.Response(200, json={"articulo": "MP-00007"}),
+        httpx.Response(200, json={"articulo": {}}),
+        httpx.Response(200, json={"articulo": {"codigo": 7}}),
+        httpx.Response(200, json={"articulo": {"codigo": ""}}),
+        httpx.Response(200, json={"codigo": "MP-00007"}),
+        httpx.Response(400, json={"mensaje": "x"}),
+    ],
 )
 async def test_respuestas_inesperadas_de_inventario(respuesta: httpx.Response) -> None:
     with pytest.raises(ErrorServicioExterno) as error:
@@ -252,3 +262,20 @@ async def test_inventario_sin_url_configurada() -> None:
     with pytest.raises(ErrorServicioExterno) as error:
         await cliente.registrar_materia_prima("Acero", "kg")
     assert error.value.causa == ErrorServicioExterno.SIN_CONFIGURAR
+
+
+@pytest.mark.parametrize("codigo_http", [200, 204])
+async def test_actualizar_articulo_envia_solo_el_nombre_al_sku_indicado(codigo_http: int) -> None:
+    def confirmar(peticion: httpx.Request) -> httpx.Response:
+        assert peticion.method == "PATCH"
+        assert peticion.url.path == "/inventario/articulos/MP-00007"
+        assert json.loads(peticion.content) == {"nombre": "Acero 1045"}
+        return httpx.Response(codigo_http)
+
+    await _inventario(confirmar).actualizar_articulo("MP-00007", "Acero 1045")
+
+
+async def test_actualizar_articulo_reconoce_rechazo_por_duplicado() -> None:
+    cliente = _inventario(lambda _: httpx.Response(409))
+    with pytest.raises(NombreDuplicadoEnInventarioError):
+        await cliente.actualizar_articulo("MP-00007", "Acero")

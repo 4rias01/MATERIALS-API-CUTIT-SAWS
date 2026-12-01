@@ -1,14 +1,15 @@
-"""Contratos de registro y consulta de fórmulas."""
+"""Contratos de registro y transiciones de estado de fórmulas."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, ClassVar, Literal, Self
 
-from pydantic import Field, ValidationInfo, field_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_core import ErrorDetails
 
 from app.api.schemas.comun import DecimalEntrada, DecimalSalida, EsquemaEntrada, EsquemaSalida, error_de_negocio
 from app.business.domain import mensajes
+from app.business.domain.dictamen_patente import DictamenPatente, PatenteEnConflicto
 from app.business.domain.enums import EstadoFormula, UnidadMedida
 from app.business.domain.formulas import AplicacionTecnica, ComponenteFormula, NombreFormula, validar_componentes
 from app.business.services.comandos import RegistrarFormulaComando
@@ -44,6 +45,29 @@ class ComponenteCrearSolicitud(EsquemaEntrada):
             raise error_de_negocio(exc.mensaje) from None
 
 
+def _mensaje_campo_omitido(datos: dict[str, Any]) -> str | None:
+    """Mensaje del primer campo obligatorio omitido (c2), o None si están todos."""
+
+    def omitido(valor: Any) -> bool:
+        return valor is None or (isinstance(valor, str) and not valor.strip())
+
+    if omitido(datos.get("nombre")):
+        return mensajes.HU05_C2_1
+    if omitido(datos.get("aplicacionTecnica")):
+        return mensajes.HU05_C2_2
+    componentes = datos.get("componentes")
+    if componentes is None or (isinstance(componentes, list) and len(componentes) < 2):
+        return mensajes.HU05_C2_3
+    if isinstance(componentes, list):
+        for linea in componentes:
+            # Sin un ID no se puede armar el mensaje 2.4: lo rechaza la validación de la línea.
+            if isinstance(linea, dict) and linea.get("cantidad") is None:
+                material_id = linea.get("materialId")
+                if isinstance(material_id, str) and material_id:
+                    return mensajes.formatear(mensajes.HU05_C2_4, IDMaterial=material_id)
+    return None
+
+
 class FormulaCrearSolicitud(EsquemaEntrada):
     nombre: str = Field(description="Texto alfabético, máximo 80 caracteres.", examples=["Mezcla de corte"])
     aplicacion_tecnica: str = Field(description="Texto alfanumérico, máximo 200 caracteres.", examples=["Corte de acero 1045"])
@@ -52,14 +76,16 @@ class FormulaCrearSolicitud(EsquemaEntrada):
     @classmethod
     def mensaje_para_error(cls, error: ErrorDetails, datos: Any) -> str | None:
         campo = error["loc"][0] if error["loc"] else ""
-        omitido = error["type"] == "missing" or error.get("input", ...) is None
-        if campo == "nombre":
-            return mensajes.HU05_C2_1 if omitido else mensajes.HU05_C9_1_B
-        if campo == "aplicacionTecnica":
-            return mensajes.HU05_C2_2 if omitido else None
-        if campo == "componentes" and omitido:
-            return mensajes.HU05_C2_3
-        return None
+        return mensajes.HU05_C9_1_B if campo == "nombre" else None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _validar_campos_obligatorios(cls, datos: Any) -> Any:
+        """c3 y c9 solo aplican si el registro tiene los campos obligatorios: c2 va primero."""
+        mensaje = _mensaje_campo_omitido(datos) if isinstance(datos, dict) else None
+        if mensaje is not None:
+            raise error_de_negocio(mensaje)
+        return datos
 
     @field_validator("nombre")
     @classmethod
@@ -89,6 +115,68 @@ class FormulaCrearSolicitud(EsquemaEntrada):
     def a_comando(self) -> RegistrarFormulaComando:
         return RegistrarFormulaComando(
             self.nombre, self.aplicacion_tecnica, tuple(ComponenteFormula(c.material_id, c.cantidad) for c in self.componentes)
+        )
+
+
+class FormulaEstadoRespuesta(EsquemaSalida):
+    formula_id: str
+    estado: EstadoFormula
+    mensaje: str
+
+
+class EvaluacionPatenteRespuesta(FormulaEstadoRespuesta):
+    ticket_evaluacion_id: str
+
+
+class PatenteEnConflictoSolicitud(EsquemaEntrada):
+    conflicto_id: str = Field(strict=True, pattern=r"^[0-9]{6}$")
+    titulo: str = Field(strict=True, min_length=1, max_length=60)
+
+    @classmethod
+    def mensaje_para_error(cls, error: ErrorDetails, datos: Any) -> str | None:
+        return mensajes.HU10_C4_5
+
+    @model_validator(mode="after")
+    def validar_patente(self) -> Self:
+        try:
+            PatenteEnConflicto(self.conflicto_id, self.titulo)
+        except SolicitudInvalidaError as exc:
+            raise error_de_negocio(exc.mensaje) from None
+        return self
+
+
+class DictamenPatenteSolicitud(EsquemaEntrada):
+    ticket_evaluacion_id: str = Field(strict=True, pattern=r"^tck-[0-9]{3,}$")
+    resultado: Literal["SIN_INFRACCION", "INFRACCION"]
+    patentes_en_conflicto: list[PatenteEnConflictoSolicitud] = Field(strict=True, max_length=50)
+
+    @classmethod
+    def mensaje_para_error(cls, error: ErrorDetails, datos: Any) -> str | None:
+        campo = error["loc"][0] if error["loc"] else ""
+        if campo == "ticketEvaluacionId":
+            valor = datos.get("ticketEvaluacionId") if isinstance(datos, dict) else None
+            return mensajes.HU10_C4_1 if valor is None or (isinstance(valor, str) and not valor.strip()) else mensajes.HU10_TICKET_INVALIDO
+        if campo == "resultado":
+            return mensajes.HU10_C4_2
+        if campo == "patentesEnConflicto":
+            if error["type"] == "too_long":
+                return mensajes.HU10_C4_6
+            return mensajes.HU10_C4_5 if len(error["loc"]) > 1 else mensajes.HU10_C4_7
+        return None
+
+    @model_validator(mode="after")
+    def validar_dictamen(self) -> Self:
+        try:
+            self.a_dictamen()
+        except SolicitudInvalidaError as exc:
+            raise error_de_negocio(exc.mensaje) from None
+        return self
+
+    def a_dictamen(self) -> DictamenPatente:
+        return DictamenPatente(
+            self.ticket_evaluacion_id,
+            self.resultado,
+            tuple(PatenteEnConflicto(p.conflicto_id, p.titulo) for p in self.patentes_en_conflicto),
         )
 
 
@@ -124,13 +212,16 @@ class FormulaRegistradaRespuesta(EsquemaSalida):
             fecha_ultima_actualizacion=formula.fecha_actualizacion,
             componentes=[
                 ComponenteRegistradoRespuesta(
-                    sku=c.material.sku, nombre=c.material.nombre, cantidad=c.cantidad,
+                    sku=c.material.sku,
+                    nombre=c.material.nombre,
+                    cantidad=c.cantidad,
                     unidad_medida=UnidadMedida(c.material.unidad_medida),
                 )
                 for c in formula.componentes
             ],
             mensaje=mensaje,
         )
+
 
 class ConsultaAprobadas(EsquemaEntrada):
     pagina: int = Field(default=1, ge=1)
