@@ -160,6 +160,7 @@ class MaterialService(ServicioBase):
         try:
             async with self._uow:
                 material = await self._materiales.obtener_por_id(id_material, para_actualizar=True)
+                # 1. Validar
                 if material is None:
                     raise RecursoNoEncontradoError(formatear(mensajes.HU03_C8, id_material=id_material))
                 if material.estado != EstadoMaterial.ACTIVO.value:
@@ -167,8 +168,11 @@ class MaterialService(ServicioBase):
                 if material.nombre != nombre:
                     if await self._materiales.existe_nombre(nombre, excluir_id=id_material):
                         raise _nombre_duplicado_hu03(nombre)
+                    # 2. Sincronizar
                     await self._actualizar_en_inventario(material.sku, nombre)
                     sku_sincronizado = material.sku
+
+                    # 3. Persistir
                     material.nombre = nombre
                 material.categoria = comando.categoria
                 material.densidad = comando.densidad

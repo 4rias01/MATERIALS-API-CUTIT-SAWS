@@ -31,6 +31,20 @@ async def datos(app: FastAPI, cliente: httpx.AsyncClient) -> Escenario:
     return escenario
 
 
+async def test_dictamen_sin_infraccion_publica_la_composicion_para_patent_sweep(
+    cliente: httpx.AsyncClient, datos: Escenario
+) -> None:
+    ruta = "/formulas/aprobadas"
+    assert (await cliente.get(ruta)).json()["formulas"] == []
+    assert (await cliente.post(RUTA, json=DICTAMEN)).status_code == 200
+    listado = await cliente.get(ruta)
+    assert listado.status_code == 200
+    assert listado.json()["totalRegistros"] == 1
+    formula, = listado.json()["formulas"]
+    assert (formula["formulaId"], formula["estado"]) == ("form-001", "APROBADA")
+    assert [c["materialId"] for c in formula["componentes"]] == [c["materialId"] for c in VALIDO["componentes"]]
+
+
 @pytest.mark.parametrize("infraccion", [False, True])
 async def test_c1_c2_registra_dictamen_completo_y_auditoria(cliente: httpx.AsyncClient, datos: Escenario, infraccion: bool) -> None:
     cuerpo = {**DICTAMEN, "resultado": "INFRACCION", "patentesEnConflicto": [PATENTE]} if infraccion else DICTAMEN

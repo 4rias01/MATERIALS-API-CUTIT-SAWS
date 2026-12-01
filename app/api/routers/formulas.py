@@ -3,16 +3,21 @@
 import re
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.dependencies import obtener_cliente_patent_sweep, obtener_formula_service
 from app.api.schemas.comun import respuestas_error
 from app.api.schemas.formulas import (
+    ConsultaAprobadas,
     DictamenPatenteSolicitud,
     EvaluacionPatenteRespuesta,
+    FormulaActualizarSolicitud,
+    FormulaAprobada,
     FormulaCrearSolicitud,
+    FormulaEdicionRespuesta,
     FormulaEstadoRespuesta,
     FormulaRegistradaRespuesta,
+    ListaFormulasAprobadas,
 )
 from app.business.domain import mensajes
 from app.business.domain.enums import EstadoFormula
@@ -25,6 +30,22 @@ Servicio = Annotated[FormulaService, Depends(obtener_formula_service)]
 ID_FORMULA = re.compile(r"form-[0-9]{3,6}")
 
 
+@router.get(
+    "/aprobadas", summary="Consultar fórmulas aprobadas (HU-11)",
+    description="Patent Sweep consulta la composición actual de las fórmulas aprobadas.",
+    responses=respuestas_error(400, 500), response_model_exclude_none=True,
+)
+async def listar_aprobadas(consulta: Annotated[ConsultaAprobadas, Query()], servicio: Servicio) -> ListaFormulasAprobadas:
+    tamano = consulta.tamano_pagina
+    formulas, total = await servicio.listar_aprobadas(consulta.pagina, tamano)
+    return ListaFormulasAprobadas(
+        pagina=consulta.pagina, tamano_pagina=tamano, total_registros=total,
+        total_paginas=(total + tamano - 1) // tamano,
+        formulas=[FormulaAprobada.desde_formula(f) for f in formulas],
+        mensaje=mensajes.HU11_VACIO if total == 0 else None,
+    )
+
+
 @router.post(
     "",
     status_code=201,
@@ -35,6 +56,35 @@ ID_FORMULA = re.compile(r"form-[0-9]{3,6}")
 )
 async def registrar_formula(solicitud: FormulaCrearSolicitud, servicio: Servicio) -> FormulaRegistradaRespuesta:
     resultado = await servicio.registrar(solicitud.a_comando())
+    return FormulaRegistradaRespuesta.con_mensaje(resultado.datos, resultado.mensaje or "")
+
+
+def _id_para_edicion(id: str) -> str:
+    if not ID_FORMULA.fullmatch(id):
+        raise RecursoNoEncontradoError(mensajes.HU07_NO_ENCONTRADA)
+    return id
+
+
+IdParaEdicion = Annotated[str, Depends(_id_para_edicion)]
+
+
+@router.get(
+    "/{id}/edicion",
+    summary="Cargar los datos para modificar una fórmula (HU-07)",
+    responses=respuestas_error(404, 409, 500),
+)
+async def cargar_edicion(id: IdParaEdicion, servicio: Servicio) -> FormulaEdicionRespuesta:
+    return FormulaEdicionRespuesta.desde_formula(await servicio.cargar_edicion(id))
+
+
+@router.put(
+    "/{id}",
+    summary="Modificar una fórmula (HU-07)",
+    description="Actualiza el nombre, la aplicación técnica y la composición. Solo admite fórmulas en BORRADOR o rechazadas.",
+    responses=respuestas_error(400, 404, 409, 422, 500),
+)
+async def actualizar_formula(id: IdParaEdicion, solicitud: FormulaActualizarSolicitud, servicio: Servicio) -> FormulaRegistradaRespuesta:
+    resultado = await servicio.actualizar(id, solicitud.a_comando())
     return FormulaRegistradaRespuesta.con_mensaje(resultado.datos, resultado.mensaje or "")
 
 
