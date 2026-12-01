@@ -1,4 +1,4 @@
-"""Contrato de persistencia para registrar fórmulas (HU-05)."""
+"""Contrato de persistencia y consulta de fórmulas."""
 
 from abc import ABC, abstractmethod
 
@@ -17,3 +17,7 @@ class IFormulaRepository(ABC):
     @abstractmethod
     async def agregar(self, formula: Formula) -> None:
         """Agrega la fórmula y sus componentes dentro de la transacción."""
+
+    @abstractmethod
+    async def listar_aprobadas(self, pagina: int, tamano: int) -> tuple[list[Formula], int]:
+        """Página de fórmulas con componentes y total de aprobadas en la misma lectura."""

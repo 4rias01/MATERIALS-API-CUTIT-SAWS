@@ -20,3 +20,8 @@ class FormulaRepositoryFalso(IFormulaRepository):
 
     async def agregar(self, formula: Formula) -> None:
         self.formulas[formula.id_formula] = formula
+
+    async def listar_aprobadas(self, pagina: int, tamano: int) -> tuple[list[Formula], int]:
+        aprobadas = [f for _, f in sorted(self.formulas.items()) if f.estado == "APROBADA"]
+        inicio = (pagina - 1) * tamano
+        return aprobadas[inicio:inicio + tamano], len(aprobadas)

@@ -147,6 +147,7 @@ RUTAS = {
     ("get", "/health"): "200",
     ("post", "/materiales"): "201",
     ("post", "/formulas"): "201",
+    ("get", "/formulas/aprobadas"): "200",
     ("get", "/materiales"): "200",
     ("get", "/materiales/buscar"): "200",
     ("get", "/materiales/{id_material}"): "200",

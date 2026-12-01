@@ -224,8 +224,8 @@ async def test_c01_id_material_invalido(cliente: httpx.AsyncClient, escenario: E
     assert escenario.formulas.formulas == {}
 
 
-async def test_solo_hu05_publicada_en_openapi(cliente: httpx.AsyncClient, escenario: Escenario) -> None:
+async def test_registro_hu05_publicado_en_openapi(cliente: httpx.AsyncClient, escenario: Escenario) -> None:
     esquema = (await cliente.get("/openapi.json")).json()
     rutas = {p: v for p, v in esquema["paths"].items() if p.startswith("/formulas")}
-    assert set(rutas) == {"/formulas"} and set(rutas["/formulas"]) == {"post"}
+    assert "post" in rutas["/formulas"]
     assert set(rutas["/formulas"]["post"]["responses"]) == {"201", "400", "409", "422", "500"}

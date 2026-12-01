@@ -189,3 +189,10 @@ def formatear(plantilla: str, valores: Mapping[str, object] | None = None, /, **
     if faltantes:
         raise KeyError(f"Faltan valores para los marcadores {faltantes}")
     return _MARCADOR.sub(lambda m: str(datos[m.group(1)]), plantilla)
+
+HU11_VACIO = "No hay fórmulas en estado APROBADA registradas."
+HU11_PAGINA = "El parámetro 'pagina' debe ser un entero mayor o igual a 1."
+HU11_TAMANO = "El parámetro 'tamanoPagina' debe ser un entero entre 1 y 100."
+HU11_ERROR_BD = (
+    "Error interno de comunicación con la base de datos al consultar las fórmulas aprobadas. Por favor, reintente más tarde"
+)
