@@ -87,6 +87,61 @@ HU05_C9_2 = "El campo 'Aplicación técnica' admite máximo 200 caracteres."
 HU05_C9_3 = "El material '[IDMaterial]' está repetido en la tabla de Componentes. Cada material debe aparecer una sola vez."
 HU05_C9_4 = "El campo 'Unidad de medida' es de solo lectura: el sistema la toma del material registrado."
 
+# HU-06 · Consultar fórmulas -------------------------------------------------------------
+# c5.1 · 400 · marcadores: [NombreParametro]
+HU06_C5_1 = "El valor del parámetro de búsqueda '[NombreParametro]' es inválido. Por favor, verifique el valor ingresado."
+# c5.2 · 400 · marcadores: [NombreFiltro]
+HU06_C5_2 = "El valor del filtro '[NombreFiltro]' no tiene un formato de fecha válido. Use el formato DD/MM/AAAA."
+# c5.3 · 400 · marcadores: [NombreFiltro]
+HU06_C5_3 = "En el filtro '[NombreFiltro]', la fecha inicial no puede ser posterior a la fecha final."
+# c5.4 · 400 · marcadores: [Estado]
+HU06_C5_4 = (
+    "El estado '[Estado]' no es válido. Valores permitidos: BORRADOR, EVALUANDO_PATENTE, APROBADA, "
+    "RECHAZADA_POR_INFRACCION o DESCONTINUADA."
+)
+# c5.5 · 400
+HU06_C5_5 = "El texto de búsqueda no puede superar los 80 caracteres."
+# c6.1 · 200 (listado vacío)
+HU06_C6_1 = "No se encontraron fórmulas que coincidan con los criterios indicados"
+# c6.2 · 404 · marcadores: [ID]
+HU06_C6_2 = "La fórmula solicitada con ID '[ID]' no fue encontrada en el catálogo. Por favor, verifique el valor ingresado"
+# c7 · 500
+HU06_C7 = "Error interno de comunicación con la base de datos al consultar las fórmulas. Por favor, reintente más tarde"
+
+# HU-07 · Modificar fórmula
+HU07_NOMBRE_OBLIGATORIO = "El campo nombre es obligatorio, por favor, ingrésalo e intenta nuevamente."
+HU07_APLICACION_OBLIGATORIA = "El campo aplicación técnica es obligatorio, por favor, ingrésalo e intenta nuevamente."
+HU07_MINIMO_COMPONENTES = (
+    "La fórmula debe estar compuesta por mínimo 2 materiales diferentes, por favor, agregue los componentes e intente nuevamente."
+)
+HU07_CANTIDAD_INVALIDA = (
+    "La cantidad del material '[IDMaterial]' es obligatoria y debe ser un número mayor que 0, "
+    "por favor, verifique las cantidades e intente nuevamente."
+)
+HU07_DIGITOS_CANTIDAD = (
+    "La cantidad del material '[IDMaterial]' admite máximo 6 dígitos enteros y 3 decimales, "
+    "por favor, verifique las cantidades e intente nuevamente."
+)
+HU07_MATERIAL_NO_DISPONIBLE = (
+    "La fórmula no puede actualizarse porque contiene materiales inactivos o no registrados en el catálogo. "
+    "Por favor, reemplace los componentes e intente nuevamente."
+)
+HU07_CANTIDAD_ENTERA = (
+    "La cantidad del material '[NombreMaterial]' debe ser un número entero porque su unidad de medida es Unidad (und), "
+    "por favor, verifique las cantidades e intente nuevamente."
+)
+HU07_ESTADO_INVALIDO = "La fórmula se encuentra en un estado que no permite modificaciones."
+HU07_NO_ENCONTRADA = "La fórmula solicitada no fue encontrada en la base de datos."
+HU07_EXITO = "Fórmula actualizada exitosamente."
+HU07_ERROR_BD = "Error interno de conexión con la base de datos. Por favor reintente más tarde"
+HU07_LONGITUD_NOMBRE = "El campo nombre admite máximo 80 caracteres, por favor, verifícalo e intenta nuevamente."
+HU07_FORMATO_NOMBRE = "El campo nombre solo admite letras y espacios, por favor, verifícalo e intenta nuevamente."
+HU07_LONGITUD_APLICACION = "El campo aplicación técnica admite máximo 200 caracteres, por favor, verifícalo e intenta nuevamente."
+HU07_MATERIAL_REPETIDO = (
+    "El material '[IDMaterial]' está repetido en la tabla de componentes, por favor, déjalo en una sola línea e intenta nuevamente."
+)
+HU07_SOLO_LECTURA = "Los campos código y unidad de medida son de solo lectura, por favor, retíralos e intenta nuevamente."
+
 
 # HU-03 · Modificar material -------------------------------------------------------------
 # c2.1 · 400
@@ -122,14 +177,29 @@ HU03_C9 = "No se pueden modificar materiales en estado INACTIVO. Debe reactivar 
 # c10 · 500
 HU03_C10 = "Error interno al actualizar el material. La transacción fue cancelada"
 
+# HU-04 · Inhabilitar material (borrado lógico) ------------------------------------------
+# c2 · 200 · marcadores: [id_material]
+HU04_C2 = "Material '[id_material]' inhabilitado exitosamente"
+# c3 · 400
+HU04_C3 = "La solicitud de inhabilitación contiene parámetros o una estructura no válida"
+# c4 · 404 · marcadores: [id_material]
+HU04_C4 = "El material solicitado con ID '[id_material]' no fue encontrado en el catálogo"
+# c5 · 409
+HU04_C5 = (
+    "El material no puede inhabilitarse porque pertenece a fórmulas vigentes "
+    "(en estado Borrador, Evaluando Patente o Aprobada)"
+)
+# c6 · 409 · marcadores: [id_material]
+HU04_C6 = "El material '[id_material]' ya se encuentra en estado INACTIVO"
+# c7 · 500
+HU04_C7 = "Error de comunicación con la base de datos al inhabilitar el material. Por favor reintente más tarde"
+
 # CRUD básico de materiales ----------------------------------------------------------------
 # No están en el backlog: son los del CRUD de ejemplo (equivalente al de profesores del dojo).
 # El alta (POST /materiales) ya no es del CRUD: la cubre HU-01 con sus propios mensajes.
 
 # 400 · marcadores: [campo]
 MATERIAL_CAMPO_INVALIDO = "El campo '[campo]' es obligatorio o no tiene un formato válido."
-# 404 · marcadores: [id]
-MATERIAL_NO_ENCONTRADO = "Material con id [id] no encontrado"
 # 409 · marcadores: [nombre]
 MATERIAL_NOMBRE_DUPLICADO = "Ya existe un material con el nombre: [nombre]"
 # 500
@@ -142,6 +212,13 @@ MATERIAL_ERROR_BASE_DATOS = "Error interno de conexión con la base de datos. Po
 
 # 400 · cualquier solicitud que no cumple el contrato y no tiene mensaje propio.
 SOLICITUD_INVALIDA = "La solicitud contiene parámetros o un formato no válido. Por favor, verifique e intente nuevamente."
+# TT-01 · Autenticación con API key (tarea técnica, no está en el backlog) ------------------
+# 401
+TT01_SIN_API_KEY = "La solicitud no incluye una API key. Envíe la cabecera 'X-API-Key' e intente nuevamente."
+# 401
+TT01_API_KEY_INVALIDA = "La API key enviada no es válida. Verifique la clave asignada a su célula e intente nuevamente."
+# 403 · marcadores: [NombreConsumidor], [Metodo], [Ruta]
+TT01_SIN_PERMISO = "El consumidor '[NombreConsumidor]' no tiene permiso para usar el servicio '[Metodo] [Ruta]'."
 # 404 · ruta inexistente.
 RUTA_NO_ENCONTRADA = "La ruta solicitada no existe en la API."
 # 405 · método HTTP no soportado por la ruta.

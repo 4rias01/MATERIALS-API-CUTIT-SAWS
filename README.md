@@ -6,14 +6,16 @@ Implementa el **DAS v1.2** del módulo y el **product backlog V1.3**.
 El catálogo permite registrar materiales en Inventario (HU-01), consultar su ficha técnica
 y filtrar el listado en páginas de 10 materiales (HU-02). La HU-03 permite modificar las
 propiedades de un material activo y sincroniza los cambios de nombre con Inventario.
-La HU-05 registra fórmulas en estado BORRADOR. El CRUD básico conserva la búsqueda por nombre y la eliminación.
+La HU-04 inhabilita materiales con borrado lógico. La HU-05 registra fórmulas en estado BORRADOR y la HU-06
+las consulta con búsqueda, filtros y ficha técnica. El CRUD básico conserva la búsqueda por nombre.
 
 | Funciona hoy | Pendiente |
 |---|---|
-| Arquitectura en capas, inyección de dependencias, configuración por variables de entorno | HU-04 y HU-06 a HU-11 (rutas, DTO, servicios, tablas, clientes y pruebas) |
+| Arquitectura en capas, inyección de dependencias, configuración por variables de entorno | |
 | HU-05: `POST /formulas`, validación de componentes activos, registro en BORRADOR y ficha técnica | |
-| HU-01 completa: DTO con los mensajes del criterio 2, servicio, repositorio y alta en Inventario | Contrato POR ACORDAR con Inventario y Patent Sweep (sección 11) |
-| HU-03, modificación de materiales activos. CRUD básico de búsqueda por nombre y eliminación | |
+| HU-06: `GET /formulas` (búsqueda, filtros combinables y páginas de 10) y `GET /formulas/{id}` (ficha técnica y patentes en conflicto) | |
+| HU-01 completa: DTO con los mensajes del criterio 2, servicio, repositorio y alta en Inventario (verificada en producción) | Pendientes con Patent Sweep: usuario de servicio y cómo nos llaman (sección 11) |
+| HU-03, modificación de materiales activos. HU-04, inhabilitación con borrado lógico. CRUD básico de búsqueda por nombre | |
 | Modelos ORM y migraciones Alembic de `auditoria` y `material` | |
 | Unidad de trabajo (commit/rollback, timeout de 5 s), auditoría, eventos de dominio | |
 | Cliente HTTP base (timeout de 5 s, circuit breaker, traceId) y cliente de Inventario | |
@@ -85,6 +87,7 @@ Requisitos: Python 3.12 y Docker con el plugin Compose.
 
 ```bash
 cp .env.example .env          # completar usuarios y claves; las URLs de otras células pueden quedar vacías
+                              # API keys: generar las 3 de API_KEY_* o poner API_KEY_MODO=registrar (sección 6)
 docker compose up --build     # usa docker-compose.yml + docker-compose.override.yml
 ```
 
@@ -111,7 +114,7 @@ y Prometheus y Grafana únicamente en `127.0.0.1`. En desarrollo PostgreSQL se p
 | `GET /materiales/buscar?nombre=` | CRUD | 200 con los que contienen el texto (sin distinguir mayúsculas) |
 | `GET /materiales/{id}` | HU-02 | 200 con la ficha técnica de nueve campos · 404 si el ID no existe |
 | `PUT /materiales/{id}` | HU-03 | 200 con el material actualizado y el mensaje · 400 datos inválidos · 404 ID inexistente · 409 material inactivo o nombre duplicado · 503 fallo de Inventario · 500 fallo de base de datos |
-| `DELETE /materiales/{id}` | CRUD | 204 · 404 |
+| `DELETE /materiales/{id}` | HU-04 | 200 con `materialId`, `estado` (INACTIVO) y el mensaje · 400 ID sin formato `mat-NNN`, parámetros o cuerpo · 404 ID inexistente · 409 material ya INACTIVO o en fórmulas BORRADOR, EVALUANDO_PATENTE o APROBADA · 500 fallo de base de datos |
 
 El POST recibe `nombre`, `categoria`, `unidadMedida`, `densidad` y `pureza`. Para editar,
 consulta los valores actuales con `GET /materiales/{id}` y envía los cuatro campos obligatorios
@@ -120,6 +123,13 @@ son de solo lectura durante la edición. El material se identifica en la ruta, p
 `PUT /materiales/mat-001`. Enviar `ID` en el cuerpo devuelve 400 con el mensaje del criterio 2.8.
 Un cambio de nombre, incluso solo de mayúsculas,
 requiere confirmación de `PATCH /inventario/articulos/{codigo}`, donde `codigo` es el SKU.
+
+`DELETE /materiales/{id}` (HU-04) no borra la fila: deja el material en INACTIVO, que sigue
+apareciendo en `GET /materiales` y `GET /materiales/{id}` pero ya no se acepta en fórmulas nuevas
+ni modificadas. No llama a Inventario, que conserva el artículo con su SKU y existencias. El
+material se bloquea durante la inhabilitación, y el registro (HU-05) y la edición (HU-07) de
+fórmulas bloquean sus materiales: si ambas operaciones coinciden, la segunda espera y ve el
+resultado de la primera, así que nunca queda una fórmula vigente con un material INACTIVO.
 
 Ejemplo de HU-01 (Inventario debe estar configurado en `INVENTARIO_URL`; si no, responde 503):
 
@@ -161,12 +171,50 @@ los datos de materiales. El downgrade elimina únicamente las tablas y secuencia
 La HU-08 publica `PATCH /formulas/{id}/descontinuar`. La HU-09 publica
 `POST /formulas/{id}/evaluacion-patente`, asigna un ticket y deja la fórmula en
 `EVALUANDO_PATENTE` cuando Patent Sweep responde `202`. Para habilitar la evaluación,
-aplica la migración `0005` y configura el destino acordado con Patent Sweep.
+aplica la migración `0005` y configura Patent Sweep (sección 6).
 
 ```bash
 pytest tests/hu/test_hu05_registrar_formula.py
 pytest tests/integration/test_formula_api.py  # requiere TEST_DATABASE_URL
 ```
+
+### Consultar fórmulas (HU-06)
+
+`GET /formulas` acepta estos parámetros opcionales y combinables:
+
+| Parámetro | Valor |
+|---|---|
+| `buscar` | Hasta 80 caracteres (letras, dígitos, espacios y guion). Coincidencia parcial en el código o el nombre, sin distinguir mayúsculas |
+| `estado` | BORRADOR, EVALUANDO_PATENTE, APROBADA, RECHAZADA_POR_INFRACCION o DESCONTINUADA |
+| `fechaRegistroDesde`, `fechaRegistroHasta` | DD/MM/AAAA, en UTC; ambos extremos se incluyen |
+| `fechaUltimaActualizacionDesde`, `fechaUltimaActualizacionHasta` | DD/MM/AAAA, en UTC; ambos extremos se incluyen |
+| `materiales` | `mat-NNN`, se repite el parámetro (`?materiales=mat-001&materiales=mat-002`, máximo 50). Devuelve las fórmulas que contienen **todos** |
+| `pagina` | Entero ≥ 1 (por defecto 1) |
+
+Responde **200** con `pagina`, `tamanoPagina` (10), `totalRegistros`, `totalPaginas` y `formulas`
+(código, nombre, aplicación técnica, estado y fecha de última actualización). El listado va de
+la fórmula actualizada más recientemente a la más antigua. Si nada coincide, el arreglo llega
+vacío con el `mensaje` del criterio 6.1. Un parámetro no válido o desconocido responde **400**
+con el mensaje de c5, sin consultar la base de datos.
+
+`GET /formulas/{id}` devuelve la ficha técnica: código, nombre, aplicación técnica, versión,
+estado, fechas y componentes (SKU, nombre, cantidad y unidad). Si la fórmula está en
+`RECHAZADA_POR_INFRACCION`, agrega `patentesEnConflicto` con el dictamen de HU-10. Responde
+**404** si el ID no existe o no tiene el formato `form-NNN`. Un fallo de la base de datos
+responde **500** con el mensaje de c7 y el traceId. Las consultas no se auditan.
+
+### Modificar una fórmula (HU-07)
+
+`GET /formulas/{id}/edicion` carga los valores actuales para edición en estado
+`BORRADOR` o `RECHAZADA_POR_INFRACCION`. Devuelve el código y los componentes
+con el `materialId` que necesita el guardado. Si el estado bloquea la edición,
+responde **409**. Para consultar la ficha técnica en cualquier estado, usa
+`GET /formulas/{id}` (HU-06).
+
+`PUT /formulas/{id}` usa el mismo cuerpo que el registro de fórmulas. Envía
+`nombre`, `aplicacionTecnica` y la lista completa de `componentes` con
+`materialId` y `cantidad`. El guardado incrementa la versión, deja la fórmula
+en `BORRADOR` y devuelve **200** con la ficha técnica de HU-06 y un mensaje de éxito.
 
 ### Dictamen legal de patente (HU-10)
 
@@ -332,20 +380,58 @@ alembic check                                 # falla si modelos y migraciones d
 
 | | Inventario (célula 4) |
 |---|---|
-| Este módulo llama | `POST /inventario/materias-primas` (HU-01 c4) |
-| Configuración | `INVENTARIO_URL`, `INVENTARIO_RUTA_MATERIAS_PRIMAS` |
+| Este módulo llama | `POST /inventario/materias-primas` (HU-01 c4) y `PATCH /inventario/articulos/{codigo}` (HU-03 c4) |
+| Configuración | `INVENTARIO_URL`, `INVENTARIO_RUTA_MATERIAS_PRIMAS`, `INVENTARIO_RUTA_ARTICULOS`, `INVENTARIO_API_KEY` |
 | URL base | `INVENTARIO_URL=http://<ip>:<puerto>`, sin ruta: `/actuator/health` no va en la variable |
-| Contrato del alta | Publicado en `/v3/api-docs` de Inventario: el SKU se lee de `articulo.codigo` |
-| Por acordar | Código HTTP y cuerpo del nombre repetido, y `PATCH /inventario/articulos/{codigo}` (HU-03 c4), que Inventario aún no publica |
+| Contrato del alta | `{"nombre", "unidadMedida"}` → **201**; el SKU se lee de `articulo.codigo` |
+| Contrato del cambio de nombre | `{"nombre"}` → **200** (no cambia existencias ni historial) |
+| Errores | `{"codigo", "mensaje"}`. **409** nombre repetido (c5 de HU-01 y HU-03); 400, 401, 404, 429 o 5xx → 503 con el mensaje de c6 |
+| Autenticación | Cabecera `X-API-Key`, exigida desde el 2026-12-02. Límite: 60 peticiones por minuto |
+| Estado | Contrato confirmado (2026-12-01) y verificado en producción (2026-12-02): HU-01 c4, c5 y c7; HU-03 c4, c5 y c7 |
 
-El cliente de Patent Sweep usa `PATENT_SWEEP_URL` como URL base y
-`PATENT_SWEEP_RUTA_EVALUACION` como ruta del POST externo.
+| | Patent Sweep |
+|---|---|
+| Este módulo llama | `POST /api/v1/patentes/evaluar-formula` (HU-09) con `formulaId` (form-NNN) y `ticketEvaluacionId` (tck-NNN) → **202**. Enviamos también `nombre`, `aplicacionTecnica` y `componentes`, que Patent Sweep ignora |
+| Configuración | `PATENT_SWEEP_URL=https://patent-sweep.inmemorialake.dev`, `PATENT_SWEEP_RUTA_EVALUACION=/api/v1/patentes/evaluar-formula`, `PATENT_SWEEP_USUARIO`, `PATENT_SWEEP_CLAVE` (y `PATENT_SWEEP_RUTA_LOGIN`, por defecto `/api/v1/auth/login`) |
+| Autenticación | **JWT, no API key.** El cliente hace login (`POST /api/v1/auth/login` con `username` y `password`), guarda el token en memoria y lo envía en `Authorization: Bearer`. Lo renueva 60 s antes de que venza (`expiresIn`, hoy 3600 s) y, si Patent Sweep responde 401, hace login de nuevo y reintenta una vez. Sin usuario configurado se llama sin token |
+| Errores | 400, 401, 403 (sin rol SERVICIO o ADMINISTRADOR), 409 (ticket ya recibido) o 5xx → 503 con el mensaje de HU-09 c7; la fórmula queda en BORRADOR |
+| Documentación | `https://patent-sweep.inmemorialake.dev/swagger-ui/index.html` · health: `/actuator/health` |
+| Estado | Login y token verificados contra Patent Sweep el 2026-12-02. Falta la prueba de punta a punta de HU-09 y HU-10 desplegadas |
+
+Usuario y clave van los dos o ninguno: con uno solo la API no arranca. Ni el token ni la clave
+se registran en el log.
 
 Todo cliente hereda de `ClienteHttpBase` (`app/infraestructure/clients/base.py`), así que sus
 llamadas salientes tienen timeout total de 5 s, circuit breaker (5 fallos seguidos
 lo abren por 30 s; configurable) y envían las cabeceras `X-Trace-Id` y `X-Servicio-Origen`.
-Pedimos a las otras células que nos envíen las mismas cabeceras: el traceId se reutiliza y el
-origen queda en la auditoría.
+Pedimos a las otras células que nos envíen `X-Trace-Id` para reutilizar el traceId.
+
+### Autenticación con API key (TT-01)
+
+Toda ruta de `/materiales` y `/formulas` exige la cabecera `X-API-Key`. No la exigen `/health`,
+`/metrics` ni la documentación (`/docs`, que tiene el botón *Authorize* para probar con una
+clave). La clave se valida antes que los parámetros y el cuerpo.
+
+| Consumidor (origen en log y auditoría) | Variable | Puede usar |
+|---|---|---|
+| `materiales-formulas` (operarios del módulo) | `API_KEY_MATERIALES` | Todo |
+| `patent-sweep` | `API_KEY_PATENT_SWEEP` | `GET /formulas/aprobadas`, `GET /formulas/{id}` y `POST /formulas/{id}/dictamen-patente` |
+| `fabricacion` | `API_KEY_FABRICACION` | Todos los `GET` de `/materiales` y `/formulas` |
+
+- Sin clave → **401**. Clave desconocida → **401**, y el intento queda en el log con el método,
+  la ruta y la IP. Clave válida en una ruta no permitida → **403**.
+- El origen de la auditoría y del log es el consumidor de la clave, no `X-Servicio-Origen`.
+- Las claves se comparan en tiempo constante y nunca aparecen en respuestas, logs ni auditoría.
+- `API_KEY_MODO=exigir` (por defecto): la API **no arranca** si falta alguna de las tres claves,
+  si alguna no tiene de 32 a 64 caracteres o si dos son iguales. `API_KEY_MODO=registrar` es la
+  transición: atiende las peticiones sin clave y las deja en el log
+  (`docker compose logs api | grep "sin API key"`); una clave inválida sigue respondiendo 401.
+- Generar una clave: `python3 -c "import secrets; print(secrets.token_hex(24))"`.
+
+Llamadas salientes: `INVENTARIO_API_KEY` se envía en la cabecera `INVENTARIO_API_KEY_CABECERA`
+(`X-API-Key`, confirmada con Inventario). Patent Sweep no usa API key sino JWT (tabla de
+arriba); `PATENT_SWEEP_API_KEY` queda disponible por si algún día la piden y debe ir vacía. Si están vacías se llama sin clave. Si la otra célula responde 401 o 403, la operación
+responde 503 con el mensaje de la HU y no persiste nada.
 
 ---
 
@@ -357,6 +443,8 @@ origen queda en la auditoría.
 | Excepción (`app/core/exceptions.py`) | HTTP |
 |---|---|
 | Error de validación del DTO / `SolicitudInvalidaError` | 400 |
+| `NoAutenticadoError` (sin API key o no válida) | 401 |
+| `PermisoDenegadoError` (el consumidor no puede usar la ruta) | 403 |
 | `RecursoNoEncontradoError` | 404 |
 | `ConflictoError` | 409 |
 | `ReglaDeNegocioError` | 422 |
@@ -375,7 +463,9 @@ origen queda en la auditoría.
 ## 8. Monitoreo
 
 - `GET /health`: 200 si la API alcanza su base de datos, 503 si no; incluye el estado del
-  circuit breaker de cada cliente registrado en `app.state.clientes_externos`. Lo usan el `HEALTHCHECK` de Docker y el pipeline después de desplegar.
+  circuit breaker de cada cliente registrado en `app.state.clientes_externos` (`inventario` y
+  `patent-sweep`): CERRADO (normal), ABIERTO (5 fallos seguidos: se rechazan las llamadas por 30 s)
+  o SEMIABIERTO (se prueba una llamada). Lo usan el `HEALTHCHECK` de Docker y el pipeline después de desplegar.
 - `GET /metrics`: peticiones por ruta y código, latencia, memoria del proceso, llamadas a otras
   células, circuit breakers y eventos de negocio.
 - Prometheus recoge la API y node-exporter (CPU, memoria y disco de la EC2) cada 15 s.
@@ -457,11 +547,14 @@ la EC2 (`ssh -L 9520:localhost:9520 -L 3820:localhost:3820 ...` para verlos).
 | Contenerización · límites de recursos | `Dockerfile`, `docker-compose.yml` |
 | Test Double | `tests/dobles/` |
 
-Los patrones que dependen de historias aún no implementadas (Value Object, Soft Delete en
-HU-04, Pagination, Specification y State en las fórmulas) se agregan junto con esas historias.
+Soft Delete: `MaterialService.inhabilitar` (HU-04) cambia el estado a INACTIVO y conserva la fila.
+Pagination: listados de materiales (HU-02), fórmulas (HU-06) y fórmulas aprobadas (HU-11).
+Los patrones que dependen de historias aún no implementadas (Specification y State en las
+fórmulas) se agregan junto con esas historias.
 
-RBAC no está implementado: el DAS excluye la autenticación del alcance, así que no hay roles
-que verificar.
+Autenticación: API key por consumidor con permisos por ruta (`app/core/api_keys.py`,
+`app/api/seguridad.py`, sección 6). No hay usuarios ni roles: el enunciado excluye la
+autenticación avanzada. El DAS debe actualizarse, porque hoy excluye la autenticación del alcance.
 
 ---
 
@@ -469,11 +562,15 @@ que verificar.
 
 ### POR ACORDAR con otras células
 
-1. **Inventario**: nombres de los campos JSON del alta, campo con el Código de artículo en la
-   respuesta y código HTTP con que rechaza un nombre repetido (se asumió 409; constantes en
-   `inventario_client.py`). Rutas y contratos de las operaciones de las demás historias.
-2. **Patent Sweep** (HU-09): ruta y contrato de la solicitud de evaluación.
-3. URLs de las EC2 de ambas células y uso de las cabeceras `X-Trace-Id` y `X-Servicio-Origen`.
+Inventario quedó resuelto el 2026-12-02 (sección 6): alta, cambio de nombre, errores y API key.
+
+Patent Sweep: URL, ruta de evaluación y autenticación JWT resueltas el 2026-12-02 (sección 6). Falta:
+
+1. **Usuario de servicio** con rol `SERVICIO` para nuestras llamadas (hoy se usa `admin`).
+2. **Cómo nos llaman**: que envíen `X-API-Key` y que el cuerpo del dictamen (HU-10) coincida con
+   el nuestro. Usan `GET /formulas/aprobadas`, `GET /formulas/{id}` y el dictamen (confirmado el
+   2026-12-02).
+3. Uso de la cabecera `X-Trace-Id` por ambas células.
 
 ### Vacíos del backlog en HU-01 (confirmar con el PO)
 
@@ -488,6 +585,20 @@ que verificar.
    se responde 409 con el mensaje de c3 (Inventario ya habrá registrado el artículo; queda en
    el log con su SKU).
 6. El ID usa mínimo 3 dígitos (mat-001 … mat-999, mat-1000).
+
+### Interpretación de HU-04 y HU-06 (confirmar con el PO)
+
+1. HU-04 c3: un ID sin el formato `mat-NNN`, los parámetros de consulta o un cuerpo en el
+   `DELETE` son una "estructura no válida" y responden 400. A diferencia de HU-02 y HU-03, el c4
+   de HU-04 no dice "incluso si no tiene el formato".
+2. HU-06: las fechas de los filtros se interpretan en UTC, igual que las que devuelve la API, y
+   los rangos incluyen el día inicial y el final completos.
+3. HU-06 c5.2 y c5.3: `[NombreFiltro]` usa el nombre del filtro del criterio 1 (p. ej.
+   "Fecha de registro desde"); c5.1 usa el nombre del parámetro (p. ej. `pagina`).
+4. HU-06: `buscar` admite letras, dígitos, espacios y el guion (para buscar por código);
+   `materiales` admite máximo 50 IDs, y un ID que no existe no es un error: no hay fórmulas que lo
+   contengan, así que se responde el listado vacío. Una página mayor que `totalPaginas` devuelve
+   el arreglo vacío con los totales reales, sin el mensaje de c6.1.
 
 ### Decisiones tomadas en este código
 

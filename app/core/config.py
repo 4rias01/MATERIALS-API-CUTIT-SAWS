@@ -4,23 +4,25 @@ Toda la configuración se lee de variables de entorno (en desarrollo también de
 archivo ``.env``) con pydantic-settings. La misma imagen Docker corre en cualquier
 entorno cambiando solo estas variables: URLs de las otras APIs, timeouts y
 credenciales.
-
-Los valores marcados como POR ACORDAR dependen de las células de Inventario y
-Patent Sweep y deben confirmarse con ellas antes de desplegar.
 """
 
 from functools import lru_cache
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Nombre de cabecera HTTP válido (token de RFC 9110).
+_CABECERA_HTTP = r"^[A-Za-z0-9!#$%&'*+.^_`|~-]+$"
 
 
 class Configuracion(BaseSettings):
     """Variables de entorno de la API (el nombre de la variable es el del campo en mayúsculas)."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # hide_input_in_errors: un valor inválido no aparece en el mensaje de error (ni en el log),
+    # porque puede ser una clave.
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True)
 
     # --- Aplicación -------------------------------------------------------------
     app_nombre: str = "API Materiales y Fórmulas"
@@ -50,8 +52,7 @@ class Configuracion(BaseSettings):
 
     # --- Integraciones HTTP (timeout de 5 s) ------------------------------------------
     http_timeout_s: float = Field(default=5.0, gt=0)
-    # POR ACORDAR con cada célula: URL base de su API. Las rutas de cada operación se
-    # agregan con la HU que las use.
+    # URL base de la API de cada célula, sin ruta ni barra final.
     inventario_url: str | None = None
     # Ruta definida en el backlog (HU-01 c4).
     inventario_ruta_materias_primas: str = "/inventario/materias-primas"
@@ -59,10 +60,43 @@ class Configuracion(BaseSettings):
     # El cliente agrega ``/{codigo}`` al construir la URL.
     inventario_ruta_articulos: str = "/inventario/articulos"
     patent_sweep_url: str | None = None
+    # HU-09: /api/v1/patentes/evaluar-formula. Vacía = la evaluación responde "no configurada".
     patent_sweep_ruta_evaluacion: str = Field(default="", pattern=r"^(?:/[^/].*)?$")
+    # Patent Sweep autentica con JWT: el cliente hace login con este usuario y clave y envía el
+    # token en "Authorization: Bearer". Vacíos = se llama sin token. Van los dos o ninguno.
+    patent_sweep_ruta_login: str = Field(default="/api/v1/auth/login", pattern=r"^/[^/].*$")
+    patent_sweep_usuario: str | None = None
+    patent_sweep_clave: SecretStr | None = None
+    # API keys que otras células nos asignaron (llamadas salientes, TT-01). Vacías = se llama
+    # sin cabecera. Inventario la recibe en X-API-Key; Patent Sweep no usa API key (usa JWT).
+    inventario_api_key: SecretStr | None = None
+    inventario_api_key_cabecera: str = Field(default="X-API-Key", pattern=_CABECERA_HTTP)
+    patent_sweep_api_key: SecretStr | None = None
+    patent_sweep_api_key_cabecera: str = Field(default="X-API-Key", pattern=_CABECERA_HTTP)
+
+    # --- Autenticación de las llamadas entrantes con API key (TT-01) -------------------------
+    # "exigir": toda ruta protegida responde 401 sin una clave válida y la API no arranca si
+    # falta alguna clave. "registrar": transición; una petición sin clave se atiende y queda
+    # en el log (una clave inválida sigue respondiendo 401).
+    api_key_modo: Literal["registrar", "exigir"] = "exigir"
+    # Una clave por consumidor; se validan al crear la app (app/core/api_keys.py).
+    api_key_materiales: SecretStr | None = None
+    api_key_patent_sweep: SecretStr | None = None
+    api_key_fabricacion: SecretStr | None = None
     # Circuit Breaker de cada cliente: fallos seguidos para abrir y segundos que permanece abierto.
     cb_umbral_fallos: int = Field(default=5, ge=1)
     cb_tiempo_abierto_s: float = Field(default=30.0, gt=0)
+
+    @model_validator(mode="after")
+    def _validar_credenciales_patent_sweep(self) -> "Configuracion":
+        """Usuario y clave de Patent Sweep van juntos: con uno solo, HU-09 fallaría en cada llamada."""
+        if self.patent_sweep_usuario is not None and not self.patent_sweep_usuario.strip():
+            self.patent_sweep_usuario = None
+        if self.patent_sweep_clave is not None and not self.patent_sweep_clave.get_secret_value().strip():
+            self.patent_sweep_clave = None
+        if (self.patent_sweep_usuario is None) != (self.patent_sweep_clave is None):
+            raise ValueError("Defina PATENT_SWEEP_USUARIO y PATENT_SWEEP_CLAVE juntas, o ninguna de las dos")
+        return self
 
     @property
     def url_base_datos(self) -> str:

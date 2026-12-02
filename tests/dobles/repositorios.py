@@ -76,6 +76,8 @@ class MaterialRepositoryFalso(IMaterialRepository):
 
     def __init__(self, materiales: Sequence[Material] = ()) -> None:
         self.materiales: dict[str, Material] = {}
+        # Estados de las fórmulas que usan cada material (HU-04 c5), p. ej. {"mat-001": ["BORRADOR"]}.
+        self.estados_formulas: dict[str, list[str]] = {}
         self._secuencia = 0
         self.sembrar(*materiales)
 
@@ -116,5 +118,5 @@ class MaterialRepositoryFalso(IMaterialRepository):
     async def agregar(self, material: Material) -> None:
         self.materiales[material.id_material] = material
 
-    async def eliminar(self, material: Material) -> None:
-        self.materiales.pop(material.id_material, None)
+    async def pertenece_a_formulas(self, id_material: str, estados: Sequence[str]) -> bool:
+        return any(estado in estados for estado in self.estados_formulas.get(id_material, []))

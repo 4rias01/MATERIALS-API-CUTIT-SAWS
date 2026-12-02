@@ -23,6 +23,7 @@ from fastapi import FastAPI
 from app.api.exception_handlers import registrar_manejadores
 from app.api.middleware import TraceIdMiddleware
 from app.api.routers import formulas, health, materiales
+from app.core.api_keys import RegistroApiKeys
 from app.core.config import Configuracion, obtener_configuracion
 from app.core.events import BusEventos, registrar_evento_en_log
 from app.core.logging import configurar_logging
@@ -30,6 +31,7 @@ from app.core.metrics import configurar_metricas, contar_evento
 from app.core.openapi import DESCRIPCION, ETIQUETAS, ajustar_openapi
 from app.infraestructure.clients import CircuitBreaker, InventarioClient
 from app.infraestructure.clients.inventario_client import SERVICIO as SERVICIO_INVENTARIO
+from app.infraestructure.clients.patent_sweep_client import SERVICIO as SERVICIO_PATENT_SWEEP
 from app.infraestructure.clients.patent_sweep_client import PatentSweepClient
 from app.infraestructure.database import crear_fabrica_sesiones, crear_motor
 
@@ -59,8 +61,8 @@ async def ciclo_de_vida(app: FastAPI) -> AsyncIterator[None]:
         SERVICIO_INVENTARIO: InventarioClient(
             http, config, CircuitBreaker(SERVICIO_INVENTARIO, config.cb_umbral_fallos, config.cb_tiempo_abierto_s)
         ),
+        SERVICIO_PATENT_SWEEP: PatentSweepClient(http, config),
     }
-    app.state.patent_sweep = PatentSweepClient(http, config)
     app.state.bus_eventos = crear_bus_eventos()
     logger.info(
         "API iniciada",
@@ -77,6 +79,8 @@ async def ciclo_de_vida(app: FastAPI) -> AsyncIterator[None]:
 def crear_app(config: Configuracion | None = None) -> FastAPI:
     config = config or obtener_configuracion()
     configurar_logging(config.log_nivel)
+    # TT-01: falla cerrada. Si la configuración de API keys no es válida, la API no arranca.
+    api_keys = RegistroApiKeys.desde_configuracion(config)
 
     app = FastAPI(
         title=config.app_nombre,
@@ -89,6 +93,8 @@ def crear_app(config: Configuracion | None = None) -> FastAPI:
         openapi_url="/openapi.json" if config.docs_habilitada else None,
     )
     app.state.config = config
+    app.state.api_keys = api_keys
+    logger.info("Autenticación con API key", extra={"modo": api_keys.modo, "consumidores": [c.value for c in api_keys.consumidores]})
 
     app.add_middleware(TraceIdMiddleware)
     registrar_manejadores(app)

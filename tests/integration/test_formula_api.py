@@ -3,7 +3,9 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 from unittest.mock import Mock
 
 import httpx
@@ -20,7 +22,7 @@ from app.infraestructure.models import Auditoria, Formula, FormulaComponente
 from app.infraestructure.repositories import FormulaRepository, MaterialRepository
 from app.infraestructure.unit_of_work import UnitOfWork
 from app.main import crear_app
-from tests.conftest import configuracion_de_prueba
+from tests.conftest import CABECERAS_PRUEBA, configuracion_de_prueba
 from tests.fabricas import un_material
 from tests.hu.test_hu05_registrar_formula import _cuerpo
 
@@ -66,7 +68,7 @@ async def cliente_formula(motor: AsyncEngine, url_base_datos: str) -> AsyncItera
     app = crear_app(configuracion_de_prueba(database_url=url_base_datos))
     async with (
         app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://pruebas") as cliente,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://pruebas", headers=CABECERAS_PRUEBA) as cliente,
     ):
         yield cliente
 
@@ -112,6 +114,58 @@ async def test_repositorio_compara_nombres_y_secuencia(cliente_formula: httpx.As
         assert await repo.existe_nombre("FÓRMULA ÁCIDA")
         assert not await repo.existe_nombre("Otra fórmula")
         assert await repo.siguiente_numero() == 2
+
+
+async def test_hu07_actualiza_agrega_y_retira_componentes(
+    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession,
+) -> None:
+    await MaterialRepository(otra_sesion).agregar(un_material(3, nombre="Cobre"))
+    await otra_sesion.commit()
+    assert (await cliente_formula.post("/formulas", json=_cuerpo())).status_code == 201
+    ruta = "/formulas/form-001"
+    cuerpo = _cuerpo(
+        nombre="Mezcla mejorada",
+        componentes=[{"materialId": "mat-001", "cantidad": 4.5}, {"materialId": "mat-003", "cantidad": 1}],
+    )
+    respuesta = await cliente_formula.put(ruta, json=cuerpo)
+    assert respuesta.status_code == 200, respuesta.json()
+    formula = await otra_sesion.get(Formula, "form-001")
+    assert formula is not None
+    assert (formula.nombre, formula.version, formula.estado) == ("Mezcla mejorada", 2, "BORRADOR")
+    assert formula.fecha_actualizacion > formula.fecha_registro
+    componentes = (await otra_sesion.scalars(select(FormulaComponente).order_by(FormulaComponente.id_material))).all()
+    assert [(c.id_material, c.cantidad) for c in componentes] == [("mat-001", Decimal("4.5")), ("mat-003", Decimal(1))]
+    ficha = await cliente_formula.get(ruta)
+    assert ficha.status_code == 200
+    assert ficha.json() == {campo: valor for campo, valor in respuesta.json().items() if campo != "mensaje"}
+    edicion = await cliente_formula.get(f"{ruta}/edicion")
+    assert edicion.status_code == 200
+    assert {c["materialId"] for c in edicion.json()["componentes"]} == {"mat-001", "mat-003"}
+
+
+async def test_hu07_revierte_la_actualizacion_si_hay_timeout_despues_del_flush(
+    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registro = await cliente_formula.post("/formulas", json=_cuerpo())
+    assert registro.status_code == 201
+
+    async def commit_lento(self: UnitOfWork) -> None:
+        await self._sesion.flush()
+        await self._sesion.execute(text("SET LOCAL statement_timeout = '50ms'"))
+        await self._sesion.execute(text("SELECT pg_sleep(0.2)"))
+
+    monkeypatch.setattr(UnitOfWork, "commit", commit_lento)
+    cuerpo = _cuerpo(nombre="Mezcla mejorada")
+    cuerpo["componentes"][0]["cantidad"] = 4.5
+    respuesta = await cliente_formula.put("/formulas/form-001", json=cuerpo)
+    assert (respuesta.status_code, respuesta.json()["mensaje"]) == (500, mensajes.HU07_ERROR_BD)
+    formula = await otra_sesion.get(Formula, "form-001")
+    assert formula is not None
+    assert (formula.nombre, formula.version, formula.estado) == (_cuerpo()["nombre"], 1, "BORRADOR")
+    assert formula.fecha_actualizacion == formula.fecha_registro
+    componente = await otra_sesion.get(FormulaComponente, ("form-001", "mat-001"))
+    assert componente is not None and componente.cantidad == Decimal("2.125")
+    assert await otra_sesion.scalar(select(func.count()).select_from(Auditoria)) == 1
 
 
 async def test_timeout_real_revierte_y_responde_mensaje_hu05(
@@ -173,3 +227,92 @@ async def test_hu11_consulta_composicion_paginada_y_estado_actual(cliente_formul
     actuales = (await cliente_formula.get(ruta, params={"tamanoPagina": 100})).json()
     assert actuales["totalRegistros"] == actuales["totalPaginas"] == 1
     assert [f["formulaId"] for f in actuales["formulas"]] == [tercera.id_formula]
+
+
+async def test_hu04_material_en_formula_vigente_no_se_inhabilita_hasta_descontinuarla(
+    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession
+) -> None:
+    assert (await cliente_formula.post("/formulas", json=_cuerpo())).status_code == 201
+
+    r = await cliente_formula.delete("/materiales/mat-001")
+    assert (r.status_code, r.json()["mensaje"]) == (409, mensajes.HU04_C5)
+
+    assert (await cliente_formula.patch("/formulas/form-001/descontinuar")).status_code == 200
+    r = await cliente_formula.delete("/materiales/mat-001")
+    assert r.status_code == 200
+    estados = (await otra_sesion.execute(text("SELECT id_material, estado FROM material ORDER BY id_material"))).all()
+    assert [tuple(fila) for fila in estados] == [("mat-001", "INACTIVO"), ("mat-002", "ACTIVO")]
+
+
+async def test_hu04_inhabilitar_y_registrar_formula_a_la_vez_no_deja_formulas_con_material_inactivo(
+    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession
+) -> None:
+    registro, inhabilitacion = await asyncio.gather(
+        cliente_formula.post("/formulas", json=_cuerpo()), cliente_formula.delete("/materiales/mat-001")
+    )
+
+    # Gana la que bloquea primero el material: la otra ve el resultado y se rechaza.
+    assert (registro.status_code, inhabilitacion.status_code) in {(201, 409), (422, 200)}
+    invalidas = await otra_sesion.scalar(
+        select(func.count())
+        .select_from(FormulaComponente)
+        .join(Formula)
+        .where(Formula.estado.in_(["BORRADOR", "EVALUANDO_PATENTE", "APROBADA"]))
+        .where(FormulaComponente.id_material.in_(select(text("id_material FROM material WHERE estado = 'INACTIVO'"))))
+    )
+    assert invalidas == 0
+
+
+async def test_hu06_lista_filtra_ordena_y_pagina_en_postgres(cliente_formula: httpx.AsyncClient, sesion: AsyncSession) -> None:
+    for nombre in ("Mezcla de corte", "Mezcla de pulido", "Lubricante base"):
+        assert (await cliente_formula.post("/formulas", json=_cuerpo(nombre=nombre))).status_code == 201
+    await sesion.execute(
+        text(
+            "UPDATE formula SET fecha_registro = :registro, fecha_actualizacion = :actualizacion, estado = :estado "
+            "WHERE id_formula = :id"
+        ),
+        [
+            {"id": "form-001", "registro": datetime(2026, 11, 10, 0, 0, 0, tzinfo=UTC), "actualizacion": datetime(2026, 11, 12, 0, 0, 0, tzinfo=UTC), "estado": "APROBADA"},
+            {"id": "form-002", "registro": datetime(2026, 11, 15, 23, 59, 59, tzinfo=UTC), "actualizacion": datetime(2026, 11, 30, 0, 0, 0, tzinfo=UTC), "estado": "BORRADOR"},
+            {"id": "form-003", "registro": datetime(2026, 11, 16, 0, 0, 0, tzinfo=UTC), "actualizacion": datetime(2026, 11, 20, 0, 0, 0, tzinfo=UTC), "estado": "APROBADA"},
+        ],
+    )
+    await sesion.commit()
+
+    async def codigos(**parametros: Any) -> list[str]:
+        r = await cliente_formula.get("/formulas", params=parametros)
+        assert r.status_code == 200, r.json()
+        return [f["formulaId"] for f in r.json()["formulas"]]
+
+    assert await codigos() == ["form-002", "form-003", "form-001"]
+    assert await codigos(buscar="MEZCLA") == ["form-002", "form-001"]
+    assert await codigos(buscar="form-003") == ["form-003"]
+    assert await codigos(estado="APROBADA") == ["form-003", "form-001"]
+    assert await codigos(fechaRegistroDesde="10/11/2026", fechaRegistroHasta="15/11/2026") == ["form-002", "form-001"]
+    assert await codigos(fechaUltimaActualizacionHasta="20/11/2026") == ["form-003", "form-001"]
+    assert await codigos(materiales=["mat-001", "mat-002"]) == ["form-002", "form-003", "form-001"]
+    assert await codigos(materiales=["mat-001", "mat-003"]) == []
+    assert await codigos(pagina=2) == []
+    vacia = (await cliente_formula.get("/formulas", params={"buscar": "inexistente"})).json()
+    assert (vacia["totalRegistros"], vacia["totalPaginas"], vacia["mensaje"]) == (0, 0, mensajes.HU06_C6_1)
+
+
+async def test_hu06_ficha_con_componentes_y_patentes_en_postgres(cliente_formula: httpx.AsyncClient, sesion: AsyncSession) -> None:
+    assert (await cliente_formula.post("/formulas", json=_cuerpo())).status_code == 201
+    patentes = [{"conflictoId": "001234", "titulo": "Método de corte 123"}]
+    await sesion.execute(
+        text("UPDATE formula SET estado = 'RECHAZADA_POR_INFRACCION', dictamen_legal = CAST(:dictamen AS JSONB) WHERE id_formula = 'form-001'"),
+        {"dictamen": json.dumps({"ticketEvaluacionId": "tck-001", "resultado": "INFRACCION", "patentesEnConflicto": patentes})},
+    )
+    await sesion.commit()
+
+    r = await cliente_formula.get("/formulas/form-001")
+
+    assert r.status_code == 200
+    ficha = r.json()
+    assert (ficha["estado"], ficha["version"], ficha["patentesEnConflicto"]) == ("RECHAZADA_POR_INFRACCION", 1, patentes)
+    assert ficha["componentes"] == [
+        {"sku": "MP-00001", "nombre": "Acero", "cantidad": 2.125, "unidadMedida": "kg"},
+        {"sku": "MP-00002", "nombre": "Tornillo", "cantidad": 3, "unidadMedida": "und"},
+    ]
+    assert (await cliente_formula.get("/formulas/form-999")).status_code == 404

@@ -24,6 +24,7 @@ from app.business.services.salud_service import SaludService
 from app.core.config import Configuracion
 from app.core.events import BusEventos
 from app.infraestructure.clients.inventario_client import SERVICIO as SERVICIO_INVENTARIO
+from app.infraestructure.clients.patent_sweep_client import SERVICIO as SERVICIO_PATENT_SWEEP
 from app.infraestructure.interfaces import (
     IAuditoriaRepository,
     IClienteExterno,
@@ -57,7 +58,7 @@ def obtener_cliente_inventario(request: Request) -> IInventarioClient:
 
 
 def obtener_cliente_patent_sweep(request: Request) -> IPatentSweepClient:
-    return request.app.state.patent_sweep
+    return request.app.state.clientes_externos[SERVICIO_PATENT_SWEEP]
 
 
 # --- Por petición -----------------------------------------------------------------------

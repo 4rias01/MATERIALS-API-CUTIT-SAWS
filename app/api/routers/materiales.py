@@ -3,12 +3,14 @@
 * POST: HU-01 (registrar material).
 * GET: ficha técnica y listado paginado (HU-02).
 * PUT: modificación de materiales activos (HU-03).
-* El CRUD conserva la búsqueda por nombre y la eliminación.
+* DELETE: inhabilitación con borrado lógico (HU-04).
+* El CRUD conserva la búsqueda por nombre.
 """
 
+import re
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Response
+from fastapi import APIRouter, Depends, Path, Query, Request
 
 from app.api.dependencies import obtener_material_service
 from app.api.schemas.comun import mensaje_solicitud_invalida, respuestas_error
@@ -19,17 +21,23 @@ from app.api.schemas.materiales import (
     MaterialActualizadoRespuesta,
     MaterialActualizarSolicitud,
     MaterialCrearSolicitud,
+    MaterialInhabilitadoRespuesta,
     MaterialRegistradoRespuesta,
     MaterialRespuesta,
 )
+from app.api.seguridad import autenticar
 from app.business.domain import mensajes
 from app.business.services.material_service import TAMANO_PAGINA, MaterialService
+from app.core.exceptions import SolicitudInvalidaError
 
-router = APIRouter(prefix="/materiales", tags=["Materiales"])
+# TT-01: toda ruta de /materiales exige API key.
+router = APIRouter(prefix="/materiales", tags=["Materiales"], dependencies=[Depends(autenticar)])
 
 Servicio = Annotated[MaterialService, Depends(obtener_material_service)]
-# ID secuencial mat-NNN (HU-01 c7.1). Sin ``pattern``: HU-02 c4, HU-03 c8 y HU-04 c4
-# exigen que un id mal formado (p. ej. "abc") también responda 404 desde el servicio.
+# Formato del ID (HU-01 c7.1: mat-NNN, mínimo 3 dígitos). HU-04 c3 lo exige al inhabilitar.
+ID_MATERIAL = re.compile(r"mat-[0-9]{3,}")
+# Sin ``pattern``: HU-02 c4 y HU-03 c8 exigen que un id mal formado (p. ej. "abc")
+# también responda 404 desde el servicio.
 IdMaterial = Annotated[
     str,
     Path(
@@ -111,10 +119,19 @@ async def actualizar(
 
 @router.delete(
     "/{id_material}",
-    status_code=204,
-    summary="Eliminar material",
-    responses=respuestas_error(400, 404, 500),
+    status_code=200,
+    response_model=MaterialInhabilitadoRespuesta,
+    summary="Inhabilitar un material (HU-04)",
+    description=(
+        "Borrado lógico: cambia el estado del material a INACTIVO sin eliminarlo, siempre que no pertenezca "
+        "a fórmulas en BORRADOR, EVALUANDO_PATENTE o APROBADA. No envía ninguna solicitud a Inventario."
+    ),
+    responses=respuestas_error(400, 404, 409, 500),
+    openapi_extra=mensaje_solicitud_invalida(mensajes.HU04_C3),
 )
-async def eliminar(id_material: IdMaterial, servicio: Servicio) -> Response:
-    await servicio.eliminar(id_material)
-    return Response(status_code=204)
+async def inhabilitar(id_material: IdMaterial, request: Request, servicio: Servicio) -> MaterialInhabilitadoRespuesta:
+    # c3: el ID con otro formato, los parámetros de consulta o un cuerpo son una estructura no válida.
+    if not ID_MATERIAL.fullmatch(id_material) or request.query_params or await request.body():
+        raise SolicitudInvalidaError(mensajes.HU04_C3)
+    resultado = await servicio.inhabilitar(id_material)
+    return MaterialInhabilitadoRespuesta.con_mensaje(resultado.datos, resultado.mensaje or "")

@@ -4,6 +4,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from app.api.dependencies import obtener_cliente_patent_sweep
 from app.api.schemas.comun import EsquemaEntrada, mensaje_solicitud_invalida
 from app.business.domain import mensajes
 from app.core.exceptions import (
@@ -128,13 +129,19 @@ async def test_rechaza_campos_no_permitidos(app: FastAPI, cliente: httpx.AsyncCl
 async def test_health_responde_503_si_la_base_de_datos_no_responde(cliente: httpx.AsyncClient) -> None:
     r = await cliente.get("/health")
     assert r.status_code == 503
-    assert r.json() == {"estado": "DEGRADADO", "version": "0.1.0", "baseDatos": "ERROR", "circuitos": {"inventario": "CERRADO"}}
+    assert r.json() == {"estado": "DEGRADADO", "version": "0.1.0", "baseDatos": "ERROR", "circuitos": {"inventario": "CERRADO", "patent-sweep": "CERRADO"}}
 
 
 async def test_health_muestra_el_circuito_de_cada_cliente_externo(app: FastAPI, cliente: httpx.AsyncClient) -> None:
-    app.state.clientes_externos = {"inventario": ClienteExternoFalso("ABIERTO")}
+    app.state.clientes_externos = {"inventario": ClienteExternoFalso("ABIERTO"), "patent-sweep": ClienteExternoFalso("SEMIABIERTO")}
     r = await cliente.get("/health")
-    assert r.json()["circuitos"] == {"inventario": "ABIERTO"}
+    assert r.json()["circuitos"] == {"inventario": "ABIERTO", "patent-sweep": "SEMIABIERTO"}
+
+
+async def test_hu09_usa_el_cliente_de_patent_sweep_registrado_en_el_arranque(app: FastAPI) -> None:
+    # El mismo cliente que muestra /health es el que usa HU-09 (un solo circuito y un solo token).
+    peticion = type("Peticion", (), {"app": app})()
+    assert obtener_cliente_patent_sweep(peticion) is app.state.clientes_externos["patent-sweep"]  # type: ignore[arg-type]
 
 
 async def test_metrics_expone_las_metricas_para_prometheus(cliente: httpx.AsyncClient) -> None:
@@ -151,7 +158,11 @@ RUTAS = {
     ("get", "/health"): "200",
     ("post", "/materiales"): "201",
     ("get", "/formulas/aprobadas"): "200",
+    ("get", "/formulas"): "200",
+    ("get", "/formulas/{id}"): "200",
     ("post", "/formulas"): "201",
+    ("get", "/formulas/{id}/edicion"): "200",
+    ("put", "/formulas/{id}"): "200",
     ("patch", "/formulas/{id}/descontinuar"): "200",
     ("post", "/formulas/{id}/evaluacion-patente"): "202",
     ("post", "/formulas/{id}/dictamen-patente"): "200",
@@ -159,7 +170,7 @@ RUTAS = {
     ("get", "/materiales/buscar"): "200",
     ("get", "/materiales/{id_material}"): "200",
     ("put", "/materiales/{id_material}"): "200",
-    ("delete", "/materiales/{id_material}"): "204",
+    ("delete", "/materiales/{id_material}"): "200",
 }
 
 
