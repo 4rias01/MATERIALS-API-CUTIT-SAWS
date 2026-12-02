@@ -22,7 +22,7 @@ from app.infraestructure.models import Auditoria, Formula, FormulaComponente
 from app.infraestructure.repositories import FormulaRepository, MaterialRepository
 from app.infraestructure.unit_of_work import UnitOfWork
 from app.main import crear_app
-from tests.conftest import configuracion_de_prueba
+from tests.conftest import CABECERAS_PRUEBA, configuracion_de_prueba
 from tests.fabricas import un_material
 from tests.hu.test_hu05_registrar_formula import _cuerpo
 
@@ -68,7 +68,7 @@ async def cliente_formula(motor: AsyncEngine, url_base_datos: str) -> AsyncItera
     app = crear_app(configuracion_de_prueba(database_url=url_base_datos))
     async with (
         app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://pruebas") as cliente,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://pruebas", headers=CABECERAS_PRUEBA) as cliente,
     ):
         yield cliente
 

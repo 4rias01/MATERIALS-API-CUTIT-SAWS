@@ -212,6 +212,13 @@ MATERIAL_ERROR_BASE_DATOS = "Error interno de conexión con la base de datos. Po
 
 # 400 · cualquier solicitud que no cumple el contrato y no tiene mensaje propio.
 SOLICITUD_INVALIDA = "La solicitud contiene parámetros o un formato no válido. Por favor, verifique e intente nuevamente."
+# TT-01 · Autenticación con API key (tarea técnica, no está en el backlog) ------------------
+# 401
+TT01_SIN_API_KEY = "La solicitud no incluye una API key. Envíe la cabecera 'X-API-Key' e intente nuevamente."
+# 401
+TT01_API_KEY_INVALIDA = "La API key enviada no es válida. Verifique la clave asignada a su célula e intente nuevamente."
+# 403 · marcadores: [NombreConsumidor], [Metodo], [Ruta]
+TT01_SIN_PERMISO = "El consumidor '[NombreConsumidor]' no tiene permiso para usar el servicio '[Metodo] [Ruta]'."
 # 404 · ruta inexistente.
 RUTA_NO_ENCONTRADA = "La ruta solicitada no existe en la API."
 # 405 · método HTTP no soportado por la ruta.

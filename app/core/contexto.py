@@ -39,6 +39,13 @@ def obtener_origen() -> str | None:
     return _origen.get()
 
 
+def establecer_origen(origen: str) -> None:
+    """Reemplaza el origen de la petición en curso por el consumidor autenticado con su API
+    key (TT-01), que es más confiable que la cabecera ``X-Servicio-Origen``. El middleware lo
+    restablece al terminar la petición."""
+    _origen.set(origen)
+
+
 def establecer_contexto(trace_id: str, origen: str | None) -> tuple[Token, Token]:
     """Fija el contexto de la petición y devuelve los tokens para restablecerlo."""
     return _trace_id.set(trace_id), _origen.set(origen)
