@@ -6,12 +6,14 @@ Implementa el **DAS v1.2** del módulo y el **product backlog V1.3**.
 El catálogo permite registrar materiales en Inventario (HU-01), consultar su ficha técnica
 y filtrar el listado en páginas de 10 materiales (HU-02). La HU-03 permite modificar las
 propiedades de un material activo y sincroniza los cambios de nombre con Inventario.
-La HU-04 inhabilita materiales con borrado lógico. La HU-05 registra fórmulas en estado BORRADOR. El CRUD básico conserva la búsqueda por nombre.
+La HU-04 inhabilita materiales con borrado lógico. La HU-05 registra fórmulas en estado BORRADOR y la HU-06
+las consulta con búsqueda, filtros y ficha técnica. El CRUD básico conserva la búsqueda por nombre.
 
 | Funciona hoy | Pendiente |
 |---|---|
-| Arquitectura en capas, inyección de dependencias, configuración por variables de entorno | HU-06, HU-12 y HU-13 (rutas, DTO, servicios, tablas, clientes y pruebas) |
+| Arquitectura en capas, inyección de dependencias, configuración por variables de entorno | HU-12 y HU-13 (rutas, DTO, servicios, tablas, clientes y pruebas) |
 | HU-05: `POST /formulas`, validación de componentes activos, registro en BORRADOR y ficha técnica | |
+| HU-06: `GET /formulas` (búsqueda, filtros combinables y páginas de 10) y `GET /formulas/{id}` (ficha técnica y patentes en conflicto) | |
 | HU-01 completa: DTO con los mensajes del criterio 2, servicio, repositorio y alta en Inventario | Contrato POR ACORDAR con Inventario y Patent Sweep (sección 11) |
 | HU-03, modificación de materiales activos. HU-04, inhabilitación con borrado lógico. CRUD básico de búsqueda por nombre | |
 | Modelos ORM y migraciones Alembic de `auditoria` y `material` | |
@@ -174,6 +176,31 @@ aplica la migración `0005` y configura el destino acordado con Patent Sweep.
 pytest tests/hu/test_hu05_registrar_formula.py
 pytest tests/integration/test_formula_api.py  # requiere TEST_DATABASE_URL
 ```
+
+### Consultar fórmulas (HU-06)
+
+`GET /formulas` acepta estos parámetros opcionales y combinables:
+
+| Parámetro | Valor |
+|---|---|
+| `buscar` | Hasta 80 caracteres (letras, dígitos, espacios y guion). Coincidencia parcial en el código o el nombre, sin distinguir mayúsculas |
+| `estado` | BORRADOR, EVALUANDO_PATENTE, APROBADA, RECHAZADA_POR_INFRACCION o DESCONTINUADA |
+| `fechaRegistroDesde`, `fechaRegistroHasta` | DD/MM/AAAA, en UTC; ambos extremos se incluyen |
+| `fechaUltimaActualizacionDesde`, `fechaUltimaActualizacionHasta` | DD/MM/AAAA, en UTC; ambos extremos se incluyen |
+| `materiales` | `mat-NNN`, se repite el parámetro (`?materiales=mat-001&materiales=mat-002`, máximo 50). Devuelve las fórmulas que contienen **todos** |
+| `pagina` | Entero ≥ 1 (por defecto 1) |
+
+Responde **200** con `pagina`, `tamanoPagina` (10), `totalRegistros`, `totalPaginas` y `formulas`
+(código, nombre, aplicación técnica, estado y fecha de última actualización). El listado va de
+la fórmula actualizada más recientemente a la más antigua. Si nada coincide, el arreglo llega
+vacío con el `mensaje` del criterio 6.1. Un parámetro no válido o desconocido responde **400**
+con el mensaje de c5, sin consultar la base de datos.
+
+`GET /formulas/{id}` devuelve la ficha técnica: código, nombre, aplicación técnica, versión,
+estado, fechas y componentes (SKU, nombre, cantidad y unidad). Si la fórmula está en
+`RECHAZADA_POR_INFRACCION`, agrega `patentesEnConflicto` con el dictamen de HU-10. Responde
+**404** si el ID no existe o no tiene el formato `form-NNN`. Un fallo de la base de datos
+responde **500** con el mensaje de c7 y el traceId. Las consultas no se auditan.
 
 ### Modificar una fórmula (HU-07)
 
@@ -476,8 +503,9 @@ la EC2 (`ssh -L 9520:localhost:9520 -L 3820:localhost:3820 ...` para verlos).
 | Test Double | `tests/dobles/` |
 
 Soft Delete: `MaterialService.inhabilitar` (HU-04) cambia el estado a INACTIVO y conserva la fila.
-Los patrones que dependen de historias aún no implementadas (Pagination, Specification y State
-en las fórmulas) se agregan junto con esas historias.
+Pagination: listados de materiales (HU-02), fórmulas (HU-06) y fórmulas aprobadas (HU-11).
+Los patrones que dependen de historias aún no implementadas (Specification y State en las
+fórmulas) se agregan junto con esas historias.
 
 RBAC no está implementado: el DAS excluye la autenticación del alcance, así que no hay roles
 que verificar.
@@ -507,6 +535,20 @@ que verificar.
    se responde 409 con el mensaje de c3 (Inventario ya habrá registrado el artículo; queda en
    el log con su SKU).
 6. El ID usa mínimo 3 dígitos (mat-001 … mat-999, mat-1000).
+
+### Interpretación de HU-04 y HU-06 (confirmar con el PO)
+
+1. HU-04 c3: un ID sin el formato `mat-NNN`, los parámetros de consulta o un cuerpo en el
+   `DELETE` son una "estructura no válida" y responden 400. A diferencia de HU-02 y HU-03, el c4
+   de HU-04 no dice "incluso si no tiene el formato".
+2. HU-06: las fechas de los filtros se interpretan en UTC, igual que las que devuelve la API, y
+   los rangos incluyen el día inicial y el final completos.
+3. HU-06 c5.2 y c5.3: `[NombreFiltro]` usa el nombre del filtro del criterio 1 (p. ej.
+   "Fecha de registro desde"); c5.1 usa el nombre del parámetro (p. ej. `pagina`).
+4. HU-06: `buscar` admite letras, dígitos, espacios y el guion (para buscar por código);
+   `materiales` admite máximo 50 IDs, y un ID que no existe no es un error: no hay fórmulas que lo
+   contengan, así que se responde el listado vacío. Una página mayor que `totalPaginas` devuelve
+   el arreglo vacío con los totales reales, sin el mensaje de c6.1.
 
 ### Decisiones tomadas en este código
 
