@@ -11,7 +11,7 @@ las consulta con búsqueda, filtros y ficha técnica. El CRUD básico conserva l
 
 | Funciona hoy | Pendiente |
 |---|---|
-| Arquitectura en capas, inyección de dependencias, configuración por variables de entorno | HU-12 y HU-13 (rutas, DTO, servicios, tablas, clientes y pruebas) |
+| Arquitectura en capas, inyección de dependencias, configuración por variables de entorno | |
 | HU-05: `POST /formulas`, validación de componentes activos, registro en BORRADOR y ficha técnica | |
 | HU-06: `GET /formulas` (búsqueda, filtros combinables y páginas de 10) y `GET /formulas/{id}` (ficha técnica y patentes en conflicto) | |
 | HU-01 completa: DTO con los mensajes del criterio 2, servicio, repositorio y alta en Inventario | Contrato POR ACORDAR con Inventario y Patent Sweep (sección 11) |
@@ -87,6 +87,7 @@ Requisitos: Python 3.12 y Docker con el plugin Compose.
 
 ```bash
 cp .env.example .env          # completar usuarios y claves; las URLs de otras células pueden quedar vacías
+                              # API keys: generar las 3 de API_KEY_* o poner API_KEY_MODO=registrar (sección 6)
 docker compose up --build     # usa docker-compose.yml + docker-compose.override.yml
 ```
 
@@ -391,8 +392,34 @@ El cliente de Patent Sweep usa `PATENT_SWEEP_URL` como URL base y
 Todo cliente hereda de `ClienteHttpBase` (`app/infraestructure/clients/base.py`), así que sus
 llamadas salientes tienen timeout total de 5 s, circuit breaker (5 fallos seguidos
 lo abren por 30 s; configurable) y envían las cabeceras `X-Trace-Id` y `X-Servicio-Origen`.
-Pedimos a las otras células que nos envíen las mismas cabeceras: el traceId se reutiliza y el
-origen queda en la auditoría.
+Pedimos a las otras células que nos envíen `X-Trace-Id` para reutilizar el traceId.
+
+### Autenticación con API key (TT-01)
+
+Toda ruta de `/materiales` y `/formulas` exige la cabecera `X-API-Key`. No la exigen `/health`,
+`/metrics` ni la documentación (`/docs`, que tiene el botón *Authorize* para probar con una
+clave). La clave se valida antes que los parámetros y el cuerpo.
+
+| Consumidor (origen en log y auditoría) | Variable | Puede usar |
+|---|---|---|
+| `materiales-formulas` (operarios del módulo) | `API_KEY_MATERIALES` | Todo |
+| `patent-sweep` | `API_KEY_PATENT_SWEEP` | `GET /formulas/aprobadas` y `POST /formulas/{id}/dictamen-patente` |
+| `fabricacion` | `API_KEY_FABRICACION` | Todos los `GET` de `/materiales` y `/formulas` |
+
+- Sin clave → **401**. Clave desconocida → **401**, y el intento queda en el log con el método,
+  la ruta y la IP. Clave válida en una ruta no permitida → **403**.
+- El origen de la auditoría y del log es el consumidor de la clave, no `X-Servicio-Origen`.
+- Las claves se comparan en tiempo constante y nunca aparecen en respuestas, logs ni auditoría.
+- `API_KEY_MODO=exigir` (por defecto): la API **no arranca** si falta alguna de las tres claves,
+  si alguna no tiene de 32 a 64 caracteres o si dos son iguales. `API_KEY_MODO=registrar` es la
+  transición: atiende las peticiones sin clave y las deja en el log
+  (`docker compose logs api | grep "sin API key"`); una clave inválida sigue respondiendo 401.
+- Generar una clave: `python3 -c "import secrets; print(secrets.token_hex(24))"`.
+
+Llamadas salientes: `INVENTARIO_API_KEY` y `PATENT_SWEEP_API_KEY` se envían en la cabecera de
+`INVENTARIO_API_KEY_CABECERA` y `PATENT_SWEEP_API_KEY_CABECERA` (por defecto `X-API-Key`, POR
+ACORDAR). Si están vacías se llama sin clave. Si la otra célula responde 401 o 403, la operación
+responde 503 con el mensaje de la HU y no persiste nada.
 
 ---
 
@@ -404,6 +431,8 @@ origen queda en la auditoría.
 | Excepción (`app/core/exceptions.py`) | HTTP |
 |---|---|
 | Error de validación del DTO / `SolicitudInvalidaError` | 400 |
+| `NoAutenticadoError` (sin API key o no válida) | 401 |
+| `PermisoDenegadoError` (el consumidor no puede usar la ruta) | 403 |
 | `RecursoNoEncontradoError` | 404 |
 | `ConflictoError` | 409 |
 | `ReglaDeNegocioError` | 422 |
@@ -509,8 +538,9 @@ Pagination: listados de materiales (HU-02), fórmulas (HU-06) y fórmulas aproba
 Los patrones que dependen de historias aún no implementadas (Specification y State en las
 fórmulas) se agregan junto con esas historias.
 
-RBAC no está implementado: el DAS excluye la autenticación del alcance, así que no hay roles
-que verificar.
+Autenticación: API key por consumidor con permisos por ruta (`app/core/api_keys.py`,
+`app/api/seguridad.py`, sección 6). No hay usuarios ni roles: el enunciado excluye la
+autenticación avanzada. El DAS debe actualizarse, porque hoy excluye la autenticación del alcance.
 
 ---
 
@@ -522,7 +552,9 @@ que verificar.
    respuesta y código HTTP con que rechaza un nombre repetido (se asumió 409; constantes en
    `inventario_client.py`). Rutas y contratos de las operaciones de las demás historias.
 2. **Patent Sweep** (HU-09): ruta y contrato de la solicitud de evaluación.
-3. URLs de las EC2 de ambas células y uso de las cabeceras `X-Trace-Id` y `X-Servicio-Origen`.
+3. URLs de las EC2 de ambas células y uso de la cabecera `X-Trace-Id`.
+4. **API keys**: cabecera en que Inventario y Patent Sweep reciben nuestra clave, la clave de
+   Patent Sweep y la fecha en que cada célula pasa a exigir la suya.
 
 ### Vacíos del backlog en HU-01 (confirmar con el PO)
 

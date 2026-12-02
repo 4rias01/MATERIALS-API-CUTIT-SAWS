@@ -40,6 +40,8 @@ class InventarioClient(ClienteHttpBase, IInventarioClient):
             timeout_s=config.http_timeout_s,
             circuito=circuito,
             nombre_origen=config.nombre_servicio,
+            api_key=config.inventario_api_key,
+            cabecera_api_key=config.inventario_api_key_cabecera,
         )
         self._ruta_materias_primas = config.inventario_ruta_materias_primas
         self._ruta_articulos = config.inventario_ruta_articulos
