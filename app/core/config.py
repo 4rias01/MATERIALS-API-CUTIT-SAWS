@@ -16,11 +16,16 @@ from urllib.parse import quote
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Nombre de cabecera HTTP válido (token de RFC 9110).
+_CABECERA_HTTP = r"^[A-Za-z0-9!#$%&'*+.^_`|~-]+$"
+
 
 class Configuracion(BaseSettings):
     """Variables de entorno de la API (el nombre de la variable es el del campo en mayúsculas)."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # hide_input_in_errors: un valor inválido no aparece en el mensaje de error (ni en el log),
+    # porque puede ser una clave.
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True)
 
     # --- Aplicación -------------------------------------------------------------
     app_nombre: str = "API Materiales y Fórmulas"
@@ -60,6 +65,22 @@ class Configuracion(BaseSettings):
     inventario_ruta_articulos: str = "/inventario/articulos"
     patent_sweep_url: str | None = None
     patent_sweep_ruta_evaluacion: str = Field(default="", pattern=r"^(?:/[^/].*)?$")
+    # API keys que otras células nos asignaron (llamadas salientes, TT-01). Vacías = se llama
+    # sin cabecera. El nombre de la cabecera está POR ACORDAR con cada célula.
+    inventario_api_key: SecretStr | None = None
+    inventario_api_key_cabecera: str = Field(default="X-API-Key", pattern=_CABECERA_HTTP)
+    patent_sweep_api_key: SecretStr | None = None
+    patent_sweep_api_key_cabecera: str = Field(default="X-API-Key", pattern=_CABECERA_HTTP)
+
+    # --- Autenticación de las llamadas entrantes con API key (TT-01) -------------------------
+    # "exigir": toda ruta protegida responde 401 sin una clave válida y la API no arranca si
+    # falta alguna clave. "registrar": transición; una petición sin clave se atiende y queda
+    # en el log (una clave inválida sigue respondiendo 401).
+    api_key_modo: Literal["registrar", "exigir"] = "exigir"
+    # Una clave por consumidor; se validan al crear la app (app/core/api_keys.py).
+    api_key_materiales: SecretStr | None = None
+    api_key_patent_sweep: SecretStr | None = None
+    api_key_fabricacion: SecretStr | None = None
     # Circuit Breaker de cada cliente: fallos seguidos para abrir y segundos que permanece abierto.
     cb_umbral_fallos: int = Field(default=5, ge=1)
     cb_tiempo_abierto_s: float = Field(default=30.0, gt=0)

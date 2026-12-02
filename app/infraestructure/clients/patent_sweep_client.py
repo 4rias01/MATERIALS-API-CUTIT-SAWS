@@ -18,6 +18,8 @@ class PatentSweepClient(ClienteHttpBase, IPatentSweepClient):
             config.http_timeout_s,
             CircuitBreaker(SERVICIO, config.cb_umbral_fallos, config.cb_tiempo_abierto_s),
             config.nombre_servicio,
+            api_key=config.patent_sweep_api_key,
+            cabecera_api_key=config.patent_sweep_api_key_cabecera,
         )
         self._ruta = config.patent_sweep_ruta_evaluacion
 

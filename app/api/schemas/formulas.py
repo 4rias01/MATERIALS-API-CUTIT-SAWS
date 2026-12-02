@@ -273,10 +273,10 @@ class ComponenteRegistradoRespuesta(EsquemaSalida):
     unidad_medida: UnidadMedida
 
 
-class FormulaRegistradaRespuesta(EsquemaSalida):
-    """Ficha técnica devuelta después de registrar o modificar una fórmula."""
+class FichaFormulaBase(EsquemaSalida):
+    """Campos comunes de la ficha técnica de una fórmula."""
 
-    formula_id: str
+    formula_id: str = Field(examples=["form-001"])
     nombre: str
     aplicacion_tecnica: str
     version: int
@@ -284,29 +284,40 @@ class FormulaRegistradaRespuesta(EsquemaSalida):
     fecha_registro: datetime
     fecha_ultima_actualizacion: datetime
     componentes: list[ComponenteRegistradoRespuesta]
-    mensaje: str
 
-    @classmethod
-    def con_mensaje(cls, formula: Any, mensaje: str) -> Self:
-        return cls(
-            formula_id=formula.id_formula,
-            nombre=formula.nombre,
-            aplicacion_tecnica=formula.aplicacion_tecnica,
-            version=formula.version,
-            estado=EstadoFormula(formula.estado),
-            fecha_registro=formula.fecha_registro,
-            fecha_ultima_actualizacion=formula.fecha_actualizacion,
-            componentes=[
+    @staticmethod
+    def _datos_ficha(formula: Any, *, ordenar_componentes: bool) -> dict[str, Any]:
+        componentes = formula.componentes
+        if ordenar_componentes:
+            componentes = sorted(componentes, key=lambda c: (len(c.id_material), c.id_material))
+        return {
+            "formula_id": formula.id_formula,
+            "nombre": formula.nombre,
+            "aplicacion_tecnica": formula.aplicacion_tecnica,
+            "version": formula.version,
+            "estado": EstadoFormula(formula.estado),
+            "fecha_registro": formula.fecha_registro.astimezone(UTC),
+            "fecha_ultima_actualizacion": formula.fecha_actualizacion.astimezone(UTC),
+            "componentes": [
                 ComponenteRegistradoRespuesta(
                     sku=c.material.sku,
                     nombre=c.material.nombre,
                     cantidad=c.cantidad,
                     unidad_medida=UnidadMedida(c.material.unidad_medida),
                 )
-                for c in formula.componentes
+                for c in componentes
             ],
-            mensaje=mensaje,
-        )
+        }
+
+
+class FormulaRegistradaRespuesta(FichaFormulaBase):
+    """Ficha técnica devuelta después de registrar o modificar una fórmula."""
+
+    mensaje: str
+
+    @classmethod
+    def con_mensaje(cls, formula: Any, mensaje: str, *, ordenar_componentes: bool = False) -> Self:
+        return cls(**cls._datos_ficha(formula, ordenar_componentes=ordenar_componentes), mensaje=mensaje)
 
 
 class ConsultaAprobadas(EsquemaEntrada):
@@ -541,47 +552,23 @@ class PatenteEnConflictoRespuesta(EsquemaSalida):
     titulo: str
 
 
-class FichaFormula(EsquemaSalida):
+class FichaFormula(FichaFormulaBase):
     """Ficha técnica de GET /formulas/{id} (c3). Con las patentes en conflicto solo si la
     fórmula está en RECHAZADA_POR_INFRACCION (c4)."""
 
-    formula_id: str = Field(examples=["form-001"])
-    nombre: str
-    aplicacion_tecnica: str
-    version: int
-    estado: EstadoFormula
-    fecha_registro: datetime
-    fecha_ultima_actualizacion: datetime
-    componentes: list[ComponenteRegistradoRespuesta]
     patentes_en_conflicto: list[PatenteEnConflictoRespuesta] | None = None
 
     @classmethod
     def desde_formula(cls, formula: Any) -> Self:
-        estado = EstadoFormula(formula.estado)
         patentes = None
-        if estado == EstadoFormula.RECHAZADA_POR_INFRACCION:
+        if formula.estado == EstadoFormula.RECHAZADA_POR_INFRACCION:
             dictamen = formula.dictamen_legal or {}
             patentes = [
                 PatenteEnConflictoRespuesta(conflicto_id=p["conflictoId"], titulo=p["titulo"])
                 for p in dictamen.get("patentesEnConflicto", [])
             ]
         return cls(
-            formula_id=formula.id_formula,
-            nombre=formula.nombre,
-            aplicacion_tecnica=formula.aplicacion_tecnica,
-            version=formula.version,
-            estado=estado,
-            fecha_registro=formula.fecha_registro.astimezone(UTC),
-            fecha_ultima_actualizacion=formula.fecha_actualizacion.astimezone(UTC),
-            componentes=[
-                ComponenteRegistradoRespuesta(
-                    sku=c.material.sku,
-                    nombre=c.material.nombre,
-                    cantidad=c.cantidad,
-                    unidad_medida=UnidadMedida(c.material.unidad_medida),
-                )
-                for c in sorted(formula.componentes, key=lambda c: (len(c.id_material), c.id_material))
-            ],
+            **cls._datos_ficha(formula, ordenar_componentes=True),
             patentes_en_conflicto=patentes,
         )
 

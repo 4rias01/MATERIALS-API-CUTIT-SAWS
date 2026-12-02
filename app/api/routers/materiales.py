@@ -25,11 +25,13 @@ from app.api.schemas.materiales import (
     MaterialRegistradoRespuesta,
     MaterialRespuesta,
 )
+from app.api.seguridad import autenticar
 from app.business.domain import mensajes
 from app.business.services.material_service import TAMANO_PAGINA, MaterialService
 from app.core.exceptions import SolicitudInvalidaError
 
-router = APIRouter(prefix="/materiales", tags=["Materiales"])
+# TT-01: toda ruta de /materiales exige API key.
+router = APIRouter(prefix="/materiales", tags=["Materiales"], dependencies=[Depends(autenticar)])
 
 Servicio = Annotated[MaterialService, Depends(obtener_material_service)]
 # Formato del ID (HU-01 c7.1: mat-NNN, mínimo 3 dígitos). HU-04 c3 lo exige al inhabilitar.

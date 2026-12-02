@@ -21,7 +21,7 @@ from app.infraestructure.models import Auditoria, Material
 from app.infraestructure.repositories import MaterialRepository
 from app.infraestructure.unit_of_work import UnitOfWork
 from app.main import crear_app
-from tests.conftest import configuracion_de_prueba
+from tests.conftest import CABECERAS_PRUEBA, configuracion_de_prueba
 from tests.dobles import InventarioClientFalso
 from tests.fabricas import un_material
 
@@ -48,7 +48,7 @@ async def cliente(motor: AsyncEngine, url_base_datos: str, inventario: Inventari
     app.dependency_overrides[obtener_cliente_inventario] = lambda: inventario
     async with app.router.lifespan_context(app):
         transporte = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transporte, base_url="http://pruebas") as c:
+        async with httpx.AsyncClient(transport=transporte, base_url="http://pruebas", headers=CABECERAS_PRUEBA) as c:
             yield c
 
 

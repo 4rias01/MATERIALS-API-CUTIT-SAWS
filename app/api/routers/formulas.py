@@ -23,13 +23,15 @@ from app.api.schemas.formulas import (
     ListaFormulas,
     ListaFormulasAprobadas,
 )
+from app.api.seguridad import autenticar
 from app.business.domain import mensajes
 from app.business.domain.enums import EstadoFormula
 from app.business.services.formula_service import TAMANO_PAGINA, FormulaService
 from app.core.exceptions import RecursoNoEncontradoError, SolicitudInvalidaError
 from app.infraestructure.interfaces.patent_sweep_client import IPatentSweepClient
 
-router = APIRouter(prefix="/formulas", tags=["Fórmulas"])
+# TT-01: toda ruta de /formulas exige API key.
+router = APIRouter(prefix="/formulas", tags=["Fórmulas"], dependencies=[Depends(autenticar)])
 Servicio = Annotated[FormulaService, Depends(obtener_formula_service)]
 ID_FORMULA = re.compile(r"form-[0-9]{3,6}")
 
@@ -124,7 +126,7 @@ async def cargar_edicion(id: IdParaEdicion, servicio: Servicio) -> FormulaEdicio
 )
 async def actualizar_formula(id: IdParaEdicion, solicitud: FormulaActualizarSolicitud, servicio: Servicio) -> FormulaRegistradaRespuesta:
     resultado = await servicio.actualizar(id, solicitud.a_comando())
-    return FormulaRegistradaRespuesta.con_mensaje(resultado.datos, resultado.mensaje or "")
+    return FormulaRegistradaRespuesta.con_mensaje(resultado.datos, resultado.mensaje or "", ordenar_componentes=True)
 
 
 @router.patch(

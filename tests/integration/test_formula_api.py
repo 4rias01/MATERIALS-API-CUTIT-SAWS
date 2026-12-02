@@ -22,7 +22,7 @@ from app.infraestructure.models import Auditoria, Formula, FormulaComponente
 from app.infraestructure.repositories import FormulaRepository, MaterialRepository
 from app.infraestructure.unit_of_work import UnitOfWork
 from app.main import crear_app
-from tests.conftest import configuracion_de_prueba
+from tests.conftest import CABECERAS_PRUEBA, configuracion_de_prueba
 from tests.fabricas import un_material
 from tests.hu.test_hu05_registrar_formula import _cuerpo
 
@@ -68,7 +68,7 @@ async def cliente_formula(motor: AsyncEngine, url_base_datos: str) -> AsyncItera
     app = crear_app(configuracion_de_prueba(database_url=url_base_datos))
     async with (
         app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://pruebas") as cliente,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://pruebas", headers=CABECERAS_PRUEBA) as cliente,
     ):
         yield cliente
 
@@ -135,6 +135,9 @@ async def test_hu07_actualiza_agrega_y_retira_componentes(
     assert formula.fecha_actualizacion > formula.fecha_registro
     componentes = (await otra_sesion.scalars(select(FormulaComponente).order_by(FormulaComponente.id_material))).all()
     assert [(c.id_material, c.cantidad) for c in componentes] == [("mat-001", Decimal("4.5")), ("mat-003", Decimal(1))]
+    ficha = await cliente_formula.get(ruta)
+    assert ficha.status_code == 200
+    assert ficha.json() == {campo: valor for campo, valor in respuesta.json().items() if campo != "mensaje"}
     edicion = await cliente_formula.get(f"{ruta}/edicion")
     assert edicion.status_code == 200
     assert {c["materialId"] for c in edicion.json()["componentes"]} == {"mat-001", "mat-003"}
