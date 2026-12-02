@@ -64,14 +64,17 @@ class FormulaService(ServicioBase):
     @operacion_de_negocio(OPERACION_CONSULTAR, RECURSO, mensaje_error_bd=mensajes.HU06_C7, auditar=False)
     async def consultar(self, identificador: str) -> Formula:
         """HU-06 c3, c4 y c6.2 · GET /formulas/{id} → ficha técnica con componentes y dictamen."""
-        try:
-            async with asyncio.timeout(5), self._uow:
-                formula = await self._formulas.obtener_por_id(identificador)
-        except TimeoutError as exc:
-            raise ErrorBaseDatos("La consulta de la fórmula excedió el tiempo permitido") from exc
+        formula = await self._leer_formula(identificador)
         if formula is None:
             raise RecursoNoEncontradoError(formatear(mensajes.HU06_C6_2, ID=identificador))
         return formula
+
+    async def _leer_formula(self, identificador: str) -> Formula | None:
+        try:
+            async with asyncio.timeout(5), self._uow:
+                return await self._formulas.obtener_por_id(identificador)
+        except TimeoutError as exc:
+            raise ErrorBaseDatos("La consulta de la fórmula excedió el tiempo permitido") from exc
 
     @operacion_de_negocio(OPERACION_REGISTRAR, RECURSO, mensaje_error_bd=mensajes.HU05_C8)
     async def registrar(self, comando: RegistrarFormulaComando) -> Resultado[Formula]:
@@ -115,11 +118,7 @@ class FormulaService(ServicioBase):
 
     @operacion_de_negocio(OPERACION_CARGAR_EDICION, RECURSO, mensaje_error_bd=mensajes.HU07_ERROR_BD, auditar=False)
     async def cargar_edicion(self, identificador: str) -> Formula:
-        try:
-            async with asyncio.timeout(5), self._uow:
-                return self._validar_edicion(await self._formulas.obtener_por_id(identificador))
-        except TimeoutError as exc:
-            raise ErrorBaseDatos("Se agotó el tiempo para cargar la edición de la fórmula") from exc
+        return self._validar_edicion(await self._leer_formula(identificador))
 
     @operacion_de_negocio(OPERACION_ACTUALIZAR, RECURSO, mensaje_error_bd=mensajes.HU07_ERROR_BD, parametro_id="identificador")
     async def actualizar(self, identificador: str, comando: RegistrarFormulaComando) -> Resultado[Formula]:

@@ -124,7 +124,7 @@ async def cargar_edicion(id: IdParaEdicion, servicio: Servicio) -> FormulaEdicio
 )
 async def actualizar_formula(id: IdParaEdicion, solicitud: FormulaActualizarSolicitud, servicio: Servicio) -> FormulaRegistradaRespuesta:
     resultado = await servicio.actualizar(id, solicitud.a_comando())
-    return FormulaRegistradaRespuesta.con_mensaje(resultado.datos, resultado.mensaje or "")
+    return FormulaRegistradaRespuesta.con_mensaje(resultado.datos, resultado.mensaje or "", ordenar_componentes=True)
 
 
 @router.patch(
