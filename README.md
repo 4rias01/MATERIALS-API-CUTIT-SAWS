@@ -415,7 +415,7 @@ clave). La clave se valida antes que los parámetros y el cuerpo.
 | Consumidor (origen en log y auditoría) | Variable | Puede usar |
 |---|---|---|
 | `materiales-formulas` (operarios del módulo) | `API_KEY_MATERIALES` | Todo |
-| `patent-sweep` | `API_KEY_PATENT_SWEEP` | `GET /formulas/aprobadas` y `POST /formulas/{id}/dictamen-patente` |
+| `patent-sweep` | `API_KEY_PATENT_SWEEP` | `GET /formulas/aprobadas`, `GET /formulas/{id}` y `POST /formulas/{id}/dictamen-patente` |
 | `fabricacion` | `API_KEY_FABRICACION` | Todos los `GET` de `/materiales` y `/formulas` |
 
 - Sin clave → **401**. Clave desconocida → **401**, y el intento queda en el log con el método,
@@ -565,9 +565,9 @@ Inventario quedó resuelto el 2026-12-02 (sección 6): alta, cambio de nombre, e
 Patent Sweep: URL, ruta de evaluación y autenticación JWT resueltas el 2026-12-02 (sección 6). Falta:
 
 1. **Usuario de servicio** con rol `SERVICIO` para nuestras llamadas (hoy se usa `admin`).
-2. **Cómo nos llaman**: que envíen `X-API-Key`, qué rutas usan (si consultan `GET /formulas/{id}`
-   necesitan ese permiso; hoy solo tienen `GET /formulas/aprobadas` y el dictamen) y que el
-   cuerpo del dictamen (HU-10) coincida con el nuestro.
+2. **Cómo nos llaman**: que envíen `X-API-Key` y que el cuerpo del dictamen (HU-10) coincida con
+   el nuestro. Usan `GET /formulas/aprobadas`, `GET /formulas/{id}` y el dictamen (confirmado el
+   2026-12-02).
 3. Uso de la cabecera `X-Trace-Id` por ambas células.
 
 ### Vacíos del backlog en HU-01 (confirmar con el PO)

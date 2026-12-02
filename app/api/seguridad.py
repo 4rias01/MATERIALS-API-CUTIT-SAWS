@@ -32,7 +32,14 @@ _esquema = APIKeyHeader(
     auto_error=False,  # los 401 llevan los mensajes y el traceId del proyecto
 )
 
-_RUTAS_PATENT_SWEEP = frozenset({("GET", "/formulas/aprobadas"), ("POST", "/formulas/{id}/dictamen-patente")})
+# Patent Sweep consulta las aprobadas (HU-11) y la ficha de una fórmula (HU-06), y envía el dictamen (HU-10).
+_RUTAS_PATENT_SWEEP = frozenset(
+    {
+        ("GET", "/formulas/aprobadas"),
+        ("GET", "/formulas/{id}"),
+        ("POST", "/formulas/{id}/dictamen-patente"),
+    }
+)
 
 
 def _solo_consultas(metodo: str, ruta: str) -> bool:
