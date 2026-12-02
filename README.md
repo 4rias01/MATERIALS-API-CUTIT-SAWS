@@ -14,7 +14,7 @@ las consulta con búsqueda, filtros y ficha técnica. El CRUD básico conserva l
 | Arquitectura en capas, inyección de dependencias, configuración por variables de entorno | |
 | HU-05: `POST /formulas`, validación de componentes activos, registro en BORRADOR y ficha técnica | |
 | HU-06: `GET /formulas` (búsqueda, filtros combinables y páginas de 10) y `GET /formulas/{id}` (ficha técnica y patentes en conflicto) | |
-| HU-01 completa: DTO con los mensajes del criterio 2, servicio, repositorio y alta en Inventario | Contrato POR ACORDAR con Inventario y Patent Sweep (sección 11) |
+| HU-01 completa: DTO con los mensajes del criterio 2, servicio, repositorio y alta en Inventario (verificada en producción) | Pendientes con Patent Sweep: usuario de servicio y cómo nos llaman (sección 11) |
 | HU-03, modificación de materiales activos. HU-04, inhabilitación con borrado lógico. CRUD básico de búsqueda por nombre | |
 | Modelos ORM y migraciones Alembic de `auditoria` y `material` | |
 | Unidad de trabajo (commit/rollback, timeout de 5 s), auditoría, eventos de dominio | |
@@ -171,7 +171,7 @@ los datos de materiales. El downgrade elimina únicamente las tablas y secuencia
 La HU-08 publica `PATCH /formulas/{id}/descontinuar`. La HU-09 publica
 `POST /formulas/{id}/evaluacion-patente`, asigna un ticket y deja la fórmula en
 `EVALUANDO_PATENTE` cuando Patent Sweep responde `202`. Para habilitar la evaluación,
-aplica la migración `0005` y configura el destino acordado con Patent Sweep.
+aplica la migración `0005` y configura Patent Sweep (sección 6).
 
 ```bash
 pytest tests/hu/test_hu05_registrar_formula.py
@@ -380,14 +380,26 @@ alembic check                                 # falla si modelos y migraciones d
 
 | | Inventario (célula 4) |
 |---|---|
-| Este módulo llama | `POST /inventario/materias-primas` (HU-01 c4) |
-| Configuración | `INVENTARIO_URL`, `INVENTARIO_RUTA_MATERIAS_PRIMAS` |
+| Este módulo llama | `POST /inventario/materias-primas` (HU-01 c4) y `PATCH /inventario/articulos/{codigo}` (HU-03 c4) |
+| Configuración | `INVENTARIO_URL`, `INVENTARIO_RUTA_MATERIAS_PRIMAS`, `INVENTARIO_RUTA_ARTICULOS`, `INVENTARIO_API_KEY` |
 | URL base | `INVENTARIO_URL=http://<ip>:<puerto>`, sin ruta: `/actuator/health` no va en la variable |
-| Contrato del alta | Publicado en `/v3/api-docs` de Inventario: el SKU se lee de `articulo.codigo` |
-| Por acordar | Código HTTP y cuerpo del nombre repetido, y `PATCH /inventario/articulos/{codigo}` (HU-03 c4), que Inventario aún no publica |
+| Contrato del alta | `{"nombre", "unidadMedida"}` → **201**; el SKU se lee de `articulo.codigo` |
+| Contrato del cambio de nombre | `{"nombre"}` → **200** (no cambia existencias ni historial) |
+| Errores | `{"codigo", "mensaje"}`. **409** nombre repetido (c5 de HU-01 y HU-03); 400, 401, 404, 429 o 5xx → 503 con el mensaje de c6 |
+| Autenticación | Cabecera `X-API-Key`, exigida desde el 2026-12-02. Límite: 60 peticiones por minuto |
+| Estado | Contrato confirmado (2026-12-01) y verificado en producción (2026-12-02): HU-01 c4, c5 y c7; HU-03 c4, c5 y c7 |
 
-El cliente de Patent Sweep usa `PATENT_SWEEP_URL` como URL base y
-`PATENT_SWEEP_RUTA_EVALUACION` como ruta del POST externo.
+| | Patent Sweep |
+|---|---|
+| Este módulo llama | `POST /api/v1/patentes/evaluar-formula` (HU-09) con `formulaId` (form-NNN) y `ticketEvaluacionId` (tck-NNN) → **202**. Enviamos también `nombre`, `aplicacionTecnica` y `componentes`, que Patent Sweep ignora |
+| Configuración | `PATENT_SWEEP_URL=https://patent-sweep.inmemorialake.dev`, `PATENT_SWEEP_RUTA_EVALUACION=/api/v1/patentes/evaluar-formula`, `PATENT_SWEEP_USUARIO`, `PATENT_SWEEP_CLAVE` (y `PATENT_SWEEP_RUTA_LOGIN`, por defecto `/api/v1/auth/login`) |
+| Autenticación | **JWT, no API key.** El cliente hace login (`POST /api/v1/auth/login` con `username` y `password`), guarda el token en memoria y lo envía en `Authorization: Bearer`. Lo renueva 60 s antes de que venza (`expiresIn`, hoy 3600 s) y, si Patent Sweep responde 401, hace login de nuevo y reintenta una vez. Sin usuario configurado se llama sin token |
+| Errores | 400, 401, 403 (sin rol SERVICIO o ADMINISTRADOR), 409 (ticket ya recibido) o 5xx → 503 con el mensaje de HU-09 c7; la fórmula queda en BORRADOR |
+| Documentación | `https://patent-sweep.inmemorialake.dev/swagger-ui/index.html` · health: `/actuator/health` |
+| Estado | Login y token verificados contra Patent Sweep el 2026-12-02. Falta la prueba de punta a punta de HU-09 y HU-10 desplegadas |
+
+Usuario y clave van los dos o ninguno: con uno solo la API no arranca. Ni el token ni la clave
+se registran en el log.
 
 Todo cliente hereda de `ClienteHttpBase` (`app/infraestructure/clients/base.py`), así que sus
 llamadas salientes tienen timeout total de 5 s, circuit breaker (5 fallos seguidos
@@ -403,7 +415,7 @@ clave). La clave se valida antes que los parámetros y el cuerpo.
 | Consumidor (origen en log y auditoría) | Variable | Puede usar |
 |---|---|---|
 | `materiales-formulas` (operarios del módulo) | `API_KEY_MATERIALES` | Todo |
-| `patent-sweep` | `API_KEY_PATENT_SWEEP` | `GET /formulas/aprobadas` y `POST /formulas/{id}/dictamen-patente` |
+| `patent-sweep` | `API_KEY_PATENT_SWEEP` | `GET /formulas/aprobadas`, `GET /formulas/{id}` y `POST /formulas/{id}/dictamen-patente` |
 | `fabricacion` | `API_KEY_FABRICACION` | Todos los `GET` de `/materiales` y `/formulas` |
 
 - Sin clave → **401**. Clave desconocida → **401**, y el intento queda en el log con el método,
@@ -416,9 +428,9 @@ clave). La clave se valida antes que los parámetros y el cuerpo.
   (`docker compose logs api | grep "sin API key"`); una clave inválida sigue respondiendo 401.
 - Generar una clave: `python3 -c "import secrets; print(secrets.token_hex(24))"`.
 
-Llamadas salientes: `INVENTARIO_API_KEY` y `PATENT_SWEEP_API_KEY` se envían en la cabecera de
-`INVENTARIO_API_KEY_CABECERA` y `PATENT_SWEEP_API_KEY_CABECERA` (por defecto `X-API-Key`, POR
-ACORDAR). Si están vacías se llama sin clave. Si la otra célula responde 401 o 403, la operación
+Llamadas salientes: `INVENTARIO_API_KEY` se envía en la cabecera `INVENTARIO_API_KEY_CABECERA`
+(`X-API-Key`, confirmada con Inventario). Patent Sweep no usa API key sino JWT (tabla de
+arriba); `PATENT_SWEEP_API_KEY` queda disponible por si algún día la piden y debe ir vacía. Si están vacías se llama sin clave. Si la otra célula responde 401 o 403, la operación
 responde 503 con el mensaje de la HU y no persiste nada.
 
 ---
@@ -451,7 +463,9 @@ responde 503 con el mensaje de la HU y no persiste nada.
 ## 8. Monitoreo
 
 - `GET /health`: 200 si la API alcanza su base de datos, 503 si no; incluye el estado del
-  circuit breaker de cada cliente registrado en `app.state.clientes_externos`. Lo usan el `HEALTHCHECK` de Docker y el pipeline después de desplegar.
+  circuit breaker de cada cliente registrado en `app.state.clientes_externos` (`inventario` y
+  `patent-sweep`): CERRADO (normal), ABIERTO (5 fallos seguidos: se rechazan las llamadas por 30 s)
+  o SEMIABIERTO (se prueba una llamada). Lo usan el `HEALTHCHECK` de Docker y el pipeline después de desplegar.
 - `GET /metrics`: peticiones por ruta y código, latencia, memoria del proceso, llamadas a otras
   células, circuit breakers y eventos de negocio.
 - Prometheus recoge la API y node-exporter (CPU, memoria y disco de la EC2) cada 15 s.
@@ -548,13 +562,15 @@ autenticación avanzada. El DAS debe actualizarse, porque hoy excluye la autenti
 
 ### POR ACORDAR con otras células
 
-1. **Inventario**: nombres de los campos JSON del alta, campo con el Código de artículo en la
-   respuesta y código HTTP con que rechaza un nombre repetido (se asumió 409; constantes en
-   `inventario_client.py`). Rutas y contratos de las operaciones de las demás historias.
-2. **Patent Sweep** (HU-09): ruta y contrato de la solicitud de evaluación.
-3. URLs de las EC2 de ambas células y uso de la cabecera `X-Trace-Id`.
-4. **API keys**: cabecera en que Inventario y Patent Sweep reciben nuestra clave, la clave de
-   Patent Sweep y la fecha en que cada célula pasa a exigir la suya.
+Inventario quedó resuelto el 2026-12-02 (sección 6): alta, cambio de nombre, errores y API key.
+
+Patent Sweep: URL, ruta de evaluación y autenticación JWT resueltas el 2026-12-02 (sección 6). Falta:
+
+1. **Usuario de servicio** con rol `SERVICIO` para nuestras llamadas (hoy se usa `admin`).
+2. **Cómo nos llaman**: que envíen `X-API-Key` y que el cuerpo del dictamen (HU-10) coincida con
+   el nuestro. Usan `GET /formulas/aprobadas`, `GET /formulas/{id}` y el dictamen (confirmado el
+   2026-12-02).
+3. Uso de la cabecera `X-Trace-Id` por ambas células.
 
 ### Vacíos del backlog en HU-01 (confirmar con el PO)
 

@@ -6,8 +6,9 @@ Centraliza lo que comparte todo cliente de otra célula (Inventario, Patent Swee
 * Circuit Breaker por servicio.
 * Propagación del traceId (``X-Trace-Id``) y del nombre de este servicio
   (``X-Servicio-Origen``) para correlacionar logs entre células.
-* La API key que la otra célula nos asignó, si está configurada (TT-01). Nunca se registra
-  en el log.
+* La API key que la otra célula nos asignó, si está configurada (TT-01), o las cabeceras de
+  autenticación que agregue el cliente concreto (p. ej. el JWT de Patent Sweep). Nunca se
+  registran en el log.
 * Métricas de llamadas y duración para Prometheus.
 
 Las respuestas 2xx y 4xx se devuelven al cliente concreto para que las interprete;
@@ -17,6 +18,7 @@ los timeouts, errores de conexión y respuestas 5xx se lanzan como ``ErrorServic
 import asyncio
 import logging
 import time
+from collections.abc import Mapping
 from typing import Any
 
 import httpx
@@ -58,7 +60,9 @@ class ClienteHttpBase(IClienteExterno):
     def estado_circuito(self) -> str:
         return self._circuito.estado.value
 
-    async def _enviar(self, metodo: str, ruta: str, *, json: Any = None) -> httpx.Response:
+    async def _enviar(
+        self, metodo: str, ruta: str, *, json: Any = None, cabeceras: Mapping[str, str] | None = None
+    ) -> httpx.Response:
         if not self._url_base:
             self._contar("sin_configurar")
             raise ErrorServicioExterno(self._servicio, ErrorServicioExterno.SIN_CONFIGURAR, detalle="URL base no configurada")
@@ -71,6 +75,7 @@ class ClienteHttpBase(IClienteExterno):
             "X-Trace-Id": obtener_trace_id() or nuevo_trace_id(),
             "X-Servicio-Origen": self._nombre_origen,
             **self._cabecera_api_key,
+            **(cabeceras or {}),
         }
         inicio = time.perf_counter()
         try:
@@ -110,12 +115,16 @@ class ClienteHttpBase(IClienteExterno):
     def _contar(self, resultado: str) -> None:
         LLAMADAS_EXTERNAS.labels(servicio=self._servicio, resultado=resultado).inc()
 
-    def _respuesta_inesperada(self, respuesta: httpx.Response) -> ErrorServicioExterno:
+    def _respuesta_inesperada(self, respuesta: httpx.Response, *, registrar_cuerpo: bool = True) -> ErrorServicioExterno:
+        """Registra la respuesta y la convierte en falla de la otra célula (503).
+
+        ``registrar_cuerpo=False`` omite el cuerpo del log cuando puede traer un secreto (un token).
+        """
         logger.error(
             "Respuesta inesperada de %s: HTTP %s",
             self._servicio,
             respuesta.status_code,
-            extra={"servicio": self._servicio, "cuerpo": respuesta.text[:500]},
+            extra={"servicio": self._servicio, "cuerpo": respuesta.text[:500] if registrar_cuerpo else None},
         )
         return ErrorServicioExterno(self._servicio, ErrorServicioExterno.RESPUESTA_INESPERADA, estado_recibido=respuesta.status_code)
 

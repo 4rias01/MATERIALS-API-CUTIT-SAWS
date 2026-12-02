@@ -1,10 +1,15 @@
 """Cliente de la API de Inventario (célula 4).
 
-El alta (POST /inventario/materias-primas, HU-01 c4) sigue el contrato que publica Inventario
-en ``/v3/api-docs``: recibe ``nombre`` y ``unidadMedida`` y responde
-``{"mensaje": ..., "articulo": {"codigo": "MP-00000", ...}}``. Ese contrato no documenta los
-errores ni incluye todavía PATCH /inventario/articulos/{codigo} (HU-03 c4): lo marcado POR
-ACORDAR debe confirmarse con la célula de Inventario.
+Contrato confirmado con Inventario (2026-12-01), publicado en su ``/v3/api-docs`` y verificado
+en producción el 2026-12-02:
+
+* Alta (HU-01 c4): ``POST /inventario/materias-primas`` con ``nombre`` y ``unidadMedida``.
+  Responde 201 ``{"mensaje": ..., "articulo": {"codigo": "MP-00000", ...}}``.
+* Cambio de nombre (HU-03 c4): ``PATCH /inventario/articulos/{codigo}`` con ``nombre``
+  (``descripcion`` es opcional y no se envía, así Inventario la conserva). Responde 200.
+* Errores: ``{"codigo": <HTTP>, "mensaje": ...}``. 409 si otro artículo ya tiene el nombre
+  (HU-01 c5 y HU-03 c5); 400 o 404 se tratan como falla de Inventario (503 con c6).
+* Autenticación: cabecera ``X-API-Key`` (``INVENTARIO_API_KEY``); sin ella responde 401.
 """
 
 import httpx
@@ -22,11 +27,12 @@ CAMPO_UNIDAD_MEDIDA = "unidadMedida"
 CAMPO_ARTICULO = "articulo"  # en la respuesta del alta: el artículo creado
 CAMPO_CODIGO_ARTICULO = "codigo"  # dentro de "articulo": el Código de artículo (MP-00000)
 
-# --- POR ACORDAR con la célula de Inventario ------------------------------------------
+# --- Errores y códigos de éxito (confirmados con Inventario) ---------------------------
 CAMPO_MENSAJE = "mensaje"  # en las respuestas de error
-ESTADO_NOMBRE_DUPLICADO = 409  # "Ya existe un artículo con el nombre [Nombre]" (HU-01 c5)
+ESTADO_NOMBRE_DUPLICADO = 409  # "Ya existe un artículo con el nombre [Nombre]" (HU-01 c5 y HU-03 c5)
+# Inventario responde 201; se acepta 200 porque su Swagger lo documentó así al principio.
 ESTADOS_ALTA_EXITOSA = (200, 201)
-# HU-03: códigos de éxito del PATCH. POR ACORDAR con la célula de Inventario.
+# HU-03: Inventario responde 200; se acepta 204 por si deja de enviar cuerpo.
 ESTADOS_ACTUALIZACION_EXITOSA = (200, 204)
 # ----------------------------------------------------------------------------------------
 
