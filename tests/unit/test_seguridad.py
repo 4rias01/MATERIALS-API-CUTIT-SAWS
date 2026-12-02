@@ -128,6 +128,7 @@ async def test_una_ruta_inexistente_sigue_respondiendo_404(anonimo: httpx.AsyncC
     "consumidor, metodo, ruta",
     [
         (Consumidor.PATENT_SWEEP, "GET", "/formulas/aprobadas"),
+        (Consumidor.PATENT_SWEEP, "GET", "/formulas/form-001"),
         (Consumidor.PATENT_SWEEP, "POST", "/formulas/form-001/dictamen-patente"),
         (Consumidor.FABRICACION, "GET", "/materiales"),
         (Consumidor.FABRICACION, "GET", "/materiales/mat-001"),
@@ -150,6 +151,9 @@ async def test_consumidor_con_permiso_pasa(anonimo: httpx.AsyncClient, consumido
         (Consumidor.PATENT_SWEEP, "GET", "/materiales"),
         (Consumidor.PATENT_SWEEP, "GET", "/formulas"),
         (Consumidor.PATENT_SWEEP, "POST", "/formulas"),
+        (Consumidor.PATENT_SWEEP, "GET", "/formulas/form-001/edicion"),
+        (Consumidor.PATENT_SWEEP, "GET", "/materiales/mat-001"),
+        (Consumidor.PATENT_SWEEP, "PUT", "/formulas/form-001"),
         (Consumidor.FABRICACION, "POST", "/formulas"),
         (Consumidor.FABRICACION, "DELETE", "/materiales/mat-001"),
         (Consumidor.FABRICACION, "PATCH", "/formulas/form-001/descontinuar"),
