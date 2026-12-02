@@ -39,6 +39,7 @@ async def test_carga_edicion_y_actualiza_version(
 
     cuerpo = _cuerpo(nombre="MEZCLA DE CORTE", aplicacionTecnica="Corte de acero 304")
     cuerpo["componentes"][0]["cantidad"] = 4.25
+    cuerpo["componentes"].reverse()
     respuesta = await cliente.put(RUTA, json=cuerpo)
     assert respuesta.status_code == 200, respuesta.json()
     datos = respuesta.json()
@@ -47,6 +48,9 @@ async def test_carga_edicion_y_actualiza_version(
     assert datos["fechaUltimaActualizacion"] > formula_registrada["fechaUltimaActualizacion"]
     assert datos["aplicacionTecnica"] == cuerpo["aplicacionTecnica"]
     assert datos["componentes"][0] == {"sku": "MP-00001", "nombre": "Acero", "cantidad": 4.25, "unidadMedida": "kg"}
+    consulta = await cliente.get(RUTA)
+    assert consulta.status_code == 200
+    assert consulta.json() == {campo: valor for campo, valor in datos.items() if campo != "mensaje"}
 
 
 @pytest.mark.parametrize(
@@ -125,6 +129,9 @@ async def test_rechaza_material_inactivo(cliente: httpx.AsyncClient, escenario: 
 @pytest.mark.parametrize("estado", ["EVALUANDO_PATENTE", "APROBADA", "DESCONTINUADA"])
 async def test_estado_bloquea_carga_y_guardado(cliente: httpx.AsyncClient, escenario: Escenario, estado: str) -> None:
     escenario.formulas.formulas["form-001"].estado = estado
+    consulta = await cliente.get(RUTA)
+    assert consulta.status_code == 200
+    assert consulta.json()["estado"] == estado
     for respuesta in (await cliente.get(f"{RUTA}/edicion"), await cliente.put(RUTA, json=_cuerpo())):
         assert (respuesta.status_code, respuesta.json()["mensaje"]) == (409, mensajes.HU07_ESTADO_INVALIDO)
 

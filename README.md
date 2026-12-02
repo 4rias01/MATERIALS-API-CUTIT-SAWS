@@ -207,12 +207,14 @@ responde **500** con el mensaje de c7 y el traceId. Las consultas no se auditan.
 
 `GET /formulas/{id}/edicion` carga los valores actuales para edición en estado
 `BORRADOR` o `RECHAZADA_POR_INFRACCION`. Devuelve el código y los componentes
-con sus identificadores y unidades del catálogo.
+con el `materialId` que necesita el guardado. Si el estado bloquea la edición,
+responde **409**. Para consultar la ficha técnica en cualquier estado, usa
+`GET /formulas/{id}` (HU-06).
 
 `PUT /formulas/{id}` usa el mismo cuerpo que el registro de fórmulas. Envía
 `nombre`, `aplicacionTecnica` y la lista completa de `componentes` con
-`materialId` y `cantidad`. El guardado devuelve **200** con la ficha técnica,
-incrementa la versión y deja la fórmula en `BORRADOR`.
+`materialId` y `cantidad`. El guardado incrementa la versión, deja la fórmula
+en `BORRADOR` y devuelve **200** con la ficha técnica de HU-06 y un mensaje de éxito.
 
 ### Dictamen legal de patente (HU-10)
 

@@ -135,6 +135,9 @@ async def test_hu07_actualiza_agrega_y_retira_componentes(
     assert formula.fecha_actualizacion > formula.fecha_registro
     componentes = (await otra_sesion.scalars(select(FormulaComponente).order_by(FormulaComponente.id_material))).all()
     assert [(c.id_material, c.cantidad) for c in componentes] == [("mat-001", Decimal("4.5")), ("mat-003", Decimal(1))]
+    ficha = await cliente_formula.get(ruta)
+    assert ficha.status_code == 200
+    assert ficha.json() == {campo: valor for campo, valor in respuesta.json().items() if campo != "mensaje"}
     edicion = await cliente_formula.get(f"{ruta}/edicion")
     assert edicion.status_code == 200
     assert {c["materialId"] for c in edicion.json()["componentes"]} == {"mat-001", "mat-003"}
