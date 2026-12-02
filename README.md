@@ -14,7 +14,7 @@ las consulta con búsqueda, filtros y ficha técnica. El CRUD básico conserva l
 | Arquitectura en capas, inyección de dependencias, configuración por variables de entorno | |
 | HU-05: `POST /formulas`, validación de componentes activos, registro en BORRADOR y ficha técnica | |
 | HU-06: `GET /formulas` (búsqueda, filtros combinables y páginas de 10) y `GET /formulas/{id}` (ficha técnica y patentes en conflicto) | |
-| HU-01 completa: DTO con los mensajes del criterio 2, servicio, repositorio y alta en Inventario | Contrato POR ACORDAR con Inventario y Patent Sweep (sección 11) |
+| HU-01 completa: DTO con los mensajes del criterio 2, servicio, repositorio y alta en Inventario (verificada en producción) | Contrato POR ACORDAR con Patent Sweep (sección 11) |
 | HU-03, modificación de materiales activos. HU-04, inhabilitación con borrado lógico. CRUD básico de búsqueda por nombre | |
 | Modelos ORM y migraciones Alembic de `auditoria` y `material` | |
 | Unidad de trabajo (commit/rollback, timeout de 5 s), auditoría, eventos de dominio | |
@@ -380,11 +380,14 @@ alembic check                                 # falla si modelos y migraciones d
 
 | | Inventario (célula 4) |
 |---|---|
-| Este módulo llama | `POST /inventario/materias-primas` (HU-01 c4) |
-| Configuración | `INVENTARIO_URL`, `INVENTARIO_RUTA_MATERIAS_PRIMAS` |
+| Este módulo llama | `POST /inventario/materias-primas` (HU-01 c4) y `PATCH /inventario/articulos/{codigo}` (HU-03 c4) |
+| Configuración | `INVENTARIO_URL`, `INVENTARIO_RUTA_MATERIAS_PRIMAS`, `INVENTARIO_RUTA_ARTICULOS`, `INVENTARIO_API_KEY` |
 | URL base | `INVENTARIO_URL=http://<ip>:<puerto>`, sin ruta: `/actuator/health` no va en la variable |
-| Contrato del alta | Publicado en `/v3/api-docs` de Inventario: el SKU se lee de `articulo.codigo` |
-| Por acordar | Código HTTP y cuerpo del nombre repetido, y `PATCH /inventario/articulos/{codigo}` (HU-03 c4), que Inventario aún no publica |
+| Contrato del alta | `{"nombre", "unidadMedida"}` → **201**; el SKU se lee de `articulo.codigo` |
+| Contrato del cambio de nombre | `{"nombre"}` → **200** (no cambia existencias ni historial) |
+| Errores | `{"codigo", "mensaje"}`. **409** nombre repetido (c5 de HU-01 y HU-03); 400, 401, 404, 429 o 5xx → 503 con el mensaje de c6 |
+| Autenticación | Cabecera `X-API-Key`, exigida desde el 2026-12-02. Límite: 60 peticiones por minuto |
+| Estado | Contrato confirmado (2026-12-01) y verificado en producción (2026-12-02): HU-01 c4, c5 y c7; HU-03 c4, c5 y c7 |
 
 El cliente de Patent Sweep usa `PATENT_SWEEP_URL` como URL base y
 `PATENT_SWEEP_RUTA_EVALUACION` como ruta del POST externo.
@@ -417,8 +420,8 @@ clave). La clave se valida antes que los parámetros y el cuerpo.
 - Generar una clave: `python3 -c "import secrets; print(secrets.token_hex(24))"`.
 
 Llamadas salientes: `INVENTARIO_API_KEY` y `PATENT_SWEEP_API_KEY` se envían en la cabecera de
-`INVENTARIO_API_KEY_CABECERA` y `PATENT_SWEEP_API_KEY_CABECERA` (por defecto `X-API-Key`, POR
-ACORDAR). Si están vacías se llama sin clave. Si la otra célula responde 401 o 403, la operación
+`INVENTARIO_API_KEY_CABECERA` y `PATENT_SWEEP_API_KEY_CABECERA` (por defecto `X-API-Key`;
+confirmada con Inventario, POR ACORDAR con Patent Sweep). Si están vacías se llama sin clave. Si la otra célula responde 401 o 403, la operación
 responde 503 con el mensaje de la HU y no persiste nada.
 
 ---
@@ -548,13 +551,12 @@ autenticación avanzada. El DAS debe actualizarse, porque hoy excluye la autenti
 
 ### POR ACORDAR con otras células
 
-1. **Inventario**: nombres de los campos JSON del alta, campo con el Código de artículo en la
-   respuesta y código HTTP con que rechaza un nombre repetido (se asumió 409; constantes en
-   `inventario_client.py`). Rutas y contratos de las operaciones de las demás historias.
-2. **Patent Sweep** (HU-09): ruta y contrato de la solicitud de evaluación.
-3. URLs de las EC2 de ambas células y uso de la cabecera `X-Trace-Id`.
-4. **API keys**: cabecera en que Inventario y Patent Sweep reciben nuestra clave, la clave de
-   Patent Sweep y la fecha en que cada célula pasa a exigir la suya.
+Inventario quedó resuelto el 2026-12-02 (sección 6): alta, cambio de nombre, errores y API key.
+
+1. **Patent Sweep** (HU-09): ruta y contrato de la solicitud de evaluación.
+2. URL de Patent Sweep y uso de la cabecera `X-Trace-Id` por ambas células.
+3. **Credenciales de Patent Sweep**: cómo se autentican nuestras llamadas, y la fecha en que
+   pasamos a exigir la clave que les entregamos.
 
 ### Vacíos del backlog en HU-01 (confirmar con el PO)
 
