@@ -35,6 +35,18 @@ class SolicitudInvalidaError(ErrorAplicacion):
     codigo_http = 400
 
 
+class NoAutenticadoError(ErrorAplicacion):
+    """401: la petición no trae una API key válida (TT-01)."""
+
+    codigo_http = 401
+
+
+class PermisoDenegadoError(ErrorAplicacion):
+    """403: la API key es válida pero su consumidor no puede usar ese servicio (TT-01)."""
+
+    codigo_http = 403
+
+
 class RecursoNoEncontradoError(ErrorAplicacion):
     """404: el recurso no existe."""
 

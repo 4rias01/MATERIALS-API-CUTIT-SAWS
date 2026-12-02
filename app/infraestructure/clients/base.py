@@ -6,6 +6,8 @@ Centraliza lo que comparte todo cliente de otra célula (Inventario, Patent Swee
 * Circuit Breaker por servicio.
 * Propagación del traceId (``X-Trace-Id``) y del nombre de este servicio
   (``X-Servicio-Origen``) para correlacionar logs entre células.
+* La API key que la otra célula nos asignó, si está configurada (TT-01). Nunca se registra
+  en el log.
 * Métricas de llamadas y duración para Prometheus.
 
 Las respuestas 2xx y 4xx se devuelven al cliente concreto para que las interprete;
@@ -18,6 +20,7 @@ import time
 from typing import Any
 
 import httpx
+from pydantic import SecretStr
 
 from app.core.contexto import nuevo_trace_id, obtener_trace_id
 from app.core.exceptions import ErrorServicioExterno
@@ -39,6 +42,8 @@ class ClienteHttpBase(IClienteExterno):
         timeout_s: float,
         circuito: CircuitBreaker,
         nombre_origen: str,
+        api_key: SecretStr | None = None,
+        cabecera_api_key: str = "X-API-Key",
     ) -> None:
         self._servicio = servicio
         self._http = http
@@ -46,6 +51,9 @@ class ClienteHttpBase(IClienteExterno):
         self._timeout_s = timeout_s
         self._circuito = circuito
         self._nombre_origen = nombre_origen
+        # Sin clave configurada se llama sin la cabecera (la otra célula aún no la exige).
+        clave = api_key.get_secret_value().strip() if api_key is not None else ""
+        self._cabecera_api_key = {cabecera_api_key: clave} if clave else {}
 
     def estado_circuito(self) -> str:
         return self._circuito.estado.value
@@ -62,6 +70,7 @@ class ClienteHttpBase(IClienteExterno):
         cabeceras = {
             "X-Trace-Id": obtener_trace_id() or nuevo_trace_id(),
             "X-Servicio-Origen": self._nombre_origen,
+            **self._cabecera_api_key,
         }
         inicio = time.perf_counter()
         try:
