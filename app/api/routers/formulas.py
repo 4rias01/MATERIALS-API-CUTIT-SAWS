@@ -1,4 +1,4 @@
-"""Registro y transiciones de estado de fórmulas."""
+"""Consulta (HU-06), registro (HU-05), modificación (HU-07) y transiciones de estado de fórmulas."""
 
 import re
 from typing import Annotated
@@ -9,19 +9,23 @@ from app.api.dependencies import obtener_cliente_patent_sweep, obtener_formula_s
 from app.api.schemas.comun import respuestas_error
 from app.api.schemas.formulas import (
     ConsultaAprobadas,
+    ConsultaFormulas,
     DictamenPatenteSolicitud,
     EvaluacionPatenteRespuesta,
+    FichaFormula,
     FormulaActualizarSolicitud,
     FormulaAprobada,
     FormulaCrearSolicitud,
     FormulaEdicionRespuesta,
     FormulaEstadoRespuesta,
     FormulaRegistradaRespuesta,
+    FormulaResumen,
+    ListaFormulas,
     ListaFormulasAprobadas,
 )
 from app.business.domain import mensajes
 from app.business.domain.enums import EstadoFormula
-from app.business.services.formula_service import FormulaService
+from app.business.services.formula_service import TAMANO_PAGINA, FormulaService
 from app.core.exceptions import RecursoNoEncontradoError, SolicitudInvalidaError
 from app.infraestructure.interfaces.patent_sweep_client import IPatentSweepClient
 
@@ -44,6 +48,41 @@ async def listar_aprobadas(consulta: Annotated[ConsultaAprobadas, Query()], serv
         formulas=[FormulaAprobada.desde_formula(f) for f in formulas],
         mensaje=mensajes.HU11_VACIO if total == 0 else None,
     )
+
+
+@router.get(
+    "",
+    summary="Listar fórmulas (HU-06)",
+    description=(
+        "Búsqueda por código o nombre y filtros combinables por estado, fechas (DD/MM/AAAA, UTC) y materiales "
+        "usados. Ordena por fecha de última actualización descendente, en páginas de 10."
+    ),
+    responses=respuestas_error(400, 500),
+    response_model_exclude_none=True,
+)
+async def listar_formulas(consulta: Annotated[ConsultaFormulas, Query()], servicio: Servicio) -> ListaFormulas:
+    formulas, total = await servicio.listar(consulta.a_filtros(), consulta.pagina)
+    return ListaFormulas(
+        pagina=consulta.pagina,
+        tamano_pagina=TAMANO_PAGINA,
+        total_registros=total,
+        total_paginas=(total + TAMANO_PAGINA - 1) // TAMANO_PAGINA,
+        formulas=[FormulaResumen.desde_formula(f) for f in formulas],
+        mensaje=mensajes.HU06_C6_1 if total == 0 else None,
+    )
+
+
+@router.get(
+    "/{id}",
+    summary="Consultar la ficha técnica de una fórmula (HU-06)",
+    description="Incluye los componentes y, si la fórmula fue rechazada por infracción, las patentes en conflicto.",
+    responses=respuestas_error(404, 500),
+    response_model_exclude_none=True,
+)
+async def consultar_formula(id: str, servicio: Servicio) -> FichaFormula:
+    if not ID_FORMULA.fullmatch(id):  # c6.2: un ID sin el formato form-NNN tampoco existe
+        raise RecursoNoEncontradoError(mensajes.formatear(mensajes.HU06_C6_2, ID=id))
+    return FichaFormula.desde_formula(await servicio.consultar(id))
 
 
 @router.post(

@@ -3,7 +3,9 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 from unittest.mock import Mock
 
 import httpx
@@ -222,3 +224,92 @@ async def test_hu11_consulta_composicion_paginada_y_estado_actual(cliente_formul
     actuales = (await cliente_formula.get(ruta, params={"tamanoPagina": 100})).json()
     assert actuales["totalRegistros"] == actuales["totalPaginas"] == 1
     assert [f["formulaId"] for f in actuales["formulas"]] == [tercera.id_formula]
+
+
+async def test_hu04_material_en_formula_vigente_no_se_inhabilita_hasta_descontinuarla(
+    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession
+) -> None:
+    assert (await cliente_formula.post("/formulas", json=_cuerpo())).status_code == 201
+
+    r = await cliente_formula.delete("/materiales/mat-001")
+    assert (r.status_code, r.json()["mensaje"]) == (409, mensajes.HU04_C5)
+
+    assert (await cliente_formula.patch("/formulas/form-001/descontinuar")).status_code == 200
+    r = await cliente_formula.delete("/materiales/mat-001")
+    assert r.status_code == 200
+    estados = (await otra_sesion.execute(text("SELECT id_material, estado FROM material ORDER BY id_material"))).all()
+    assert [tuple(fila) for fila in estados] == [("mat-001", "INACTIVO"), ("mat-002", "ACTIVO")]
+
+
+async def test_hu04_inhabilitar_y_registrar_formula_a_la_vez_no_deja_formulas_con_material_inactivo(
+    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession
+) -> None:
+    registro, inhabilitacion = await asyncio.gather(
+        cliente_formula.post("/formulas", json=_cuerpo()), cliente_formula.delete("/materiales/mat-001")
+    )
+
+    # Gana la que bloquea primero el material: la otra ve el resultado y se rechaza.
+    assert (registro.status_code, inhabilitacion.status_code) in {(201, 409), (422, 200)}
+    invalidas = await otra_sesion.scalar(
+        select(func.count())
+        .select_from(FormulaComponente)
+        .join(Formula)
+        .where(Formula.estado.in_(["BORRADOR", "EVALUANDO_PATENTE", "APROBADA"]))
+        .where(FormulaComponente.id_material.in_(select(text("id_material FROM material WHERE estado = 'INACTIVO'"))))
+    )
+    assert invalidas == 0
+
+
+async def test_hu06_lista_filtra_ordena_y_pagina_en_postgres(cliente_formula: httpx.AsyncClient, sesion: AsyncSession) -> None:
+    for nombre in ("Mezcla de corte", "Mezcla de pulido", "Lubricante base"):
+        assert (await cliente_formula.post("/formulas", json=_cuerpo(nombre=nombre))).status_code == 201
+    await sesion.execute(
+        text(
+            "UPDATE formula SET fecha_registro = :registro, fecha_actualizacion = :actualizacion, estado = :estado "
+            "WHERE id_formula = :id"
+        ),
+        [
+            {"id": "form-001", "registro": datetime(2026, 11, 10, 0, 0, 0, tzinfo=UTC), "actualizacion": datetime(2026, 11, 12, 0, 0, 0, tzinfo=UTC), "estado": "APROBADA"},
+            {"id": "form-002", "registro": datetime(2026, 11, 15, 23, 59, 59, tzinfo=UTC), "actualizacion": datetime(2026, 11, 30, 0, 0, 0, tzinfo=UTC), "estado": "BORRADOR"},
+            {"id": "form-003", "registro": datetime(2026, 11, 16, 0, 0, 0, tzinfo=UTC), "actualizacion": datetime(2026, 11, 20, 0, 0, 0, tzinfo=UTC), "estado": "APROBADA"},
+        ],
+    )
+    await sesion.commit()
+
+    async def codigos(**parametros: Any) -> list[str]:
+        r = await cliente_formula.get("/formulas", params=parametros)
+        assert r.status_code == 200, r.json()
+        return [f["formulaId"] for f in r.json()["formulas"]]
+
+    assert await codigos() == ["form-002", "form-003", "form-001"]
+    assert await codigos(buscar="MEZCLA") == ["form-002", "form-001"]
+    assert await codigos(buscar="form-003") == ["form-003"]
+    assert await codigos(estado="APROBADA") == ["form-003", "form-001"]
+    assert await codigos(fechaRegistroDesde="10/11/2026", fechaRegistroHasta="15/11/2026") == ["form-002", "form-001"]
+    assert await codigos(fechaUltimaActualizacionHasta="20/11/2026") == ["form-003", "form-001"]
+    assert await codigos(materiales=["mat-001", "mat-002"]) == ["form-002", "form-003", "form-001"]
+    assert await codigos(materiales=["mat-001", "mat-003"]) == []
+    assert await codigos(pagina=2) == []
+    vacia = (await cliente_formula.get("/formulas", params={"buscar": "inexistente"})).json()
+    assert (vacia["totalRegistros"], vacia["totalPaginas"], vacia["mensaje"]) == (0, 0, mensajes.HU06_C6_1)
+
+
+async def test_hu06_ficha_con_componentes_y_patentes_en_postgres(cliente_formula: httpx.AsyncClient, sesion: AsyncSession) -> None:
+    assert (await cliente_formula.post("/formulas", json=_cuerpo())).status_code == 201
+    patentes = [{"conflictoId": "001234", "titulo": "Método de corte 123"}]
+    await sesion.execute(
+        text("UPDATE formula SET estado = 'RECHAZADA_POR_INFRACCION', dictamen_legal = CAST(:dictamen AS JSONB) WHERE id_formula = 'form-001'"),
+        {"dictamen": json.dumps({"ticketEvaluacionId": "tck-001", "resultado": "INFRACCION", "patentesEnConflicto": patentes})},
+    )
+    await sesion.commit()
+
+    r = await cliente_formula.get("/formulas/form-001")
+
+    assert r.status_code == 200
+    ficha = r.json()
+    assert (ficha["estado"], ficha["version"], ficha["patentesEnConflicto"]) == ("RECHAZADA_POR_INFRACCION", 1, patentes)
+    assert ficha["componentes"] == [
+        {"sku": "MP-00001", "nombre": "Acero", "cantidad": 2.125, "unidadMedida": "kg"},
+        {"sku": "MP-00002", "nombre": "Tornillo", "cantidad": 3, "unidadMedida": "und"},
+    ]
+    assert (await cliente_formula.get("/formulas/form-999")).status_code == 404

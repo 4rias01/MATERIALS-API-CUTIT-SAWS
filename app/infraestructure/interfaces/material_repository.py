@@ -45,8 +45,8 @@ class IMaterialRepository(ABC):
         viola una restricción."""
 
     @abstractmethod
-    async def eliminar(self, material: Material) -> None:
-        """Marca el material para borrarlo en la transacción en curso."""
+    async def pertenece_a_formulas(self, id_material: str, estados: Sequence[str]) -> bool:
+        """Si el material es componente de al menos una fórmula en alguno de ``estados`` (HU-04 c5)."""
 
     @abstractmethod
     async def listar_pagina(self, filtros: FiltrosMaterial, offset: int, limite: int) -> tuple[list[Material], int]:

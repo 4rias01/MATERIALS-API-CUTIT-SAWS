@@ -4,7 +4,8 @@
   servicio → repositorio y cliente de Inventario) y sirve de modelo para las siguientes
   historias de usuario.
 * HU-02 y HU-03: consultar la ficha técnica, listar y modificar materiales activos.
-* CRUD básico: eliminar y buscar por nombre.
+* HU-04: inhabilitar un material (borrado lógico).
+* CRUD básico: buscar por nombre.
 
 Cada método usa la infraestructura del arquetipo: unidad de trabajo, auditoría de las
 escrituras y eventos de dominio.
@@ -14,7 +15,7 @@ import logging
 from collections.abc import Sequence
 
 from app.business.domain import mensajes
-from app.business.domain.enums import EstadoMaterial
+from app.business.domain.enums import ESTADOS_FORMULA_VIGENTE, EstadoMaterial
 from app.business.domain.errores import ValorInvalidoError
 from app.business.domain.eventos import TipoEvento
 from app.business.domain.mensajes import formatear
@@ -47,6 +48,7 @@ TAMANO_PAGINA = 10
 RECURSO = "material"
 OPERACION_REGISTRAR = "REGISTRAR_MATERIAL"
 OPERACION_ACTUALIZAR = "ACTUALIZAR_MATERIAL"
+OPERACION_INHABILITAR = "INHABILITAR_MATERIAL"
 SERVICIO_INVENTARIO = "inventario"
 ERROR_BD = mensajes.MATERIAL_ERROR_BASE_DATOS
 
@@ -201,15 +203,32 @@ class MaterialService(ServicioBase):
         except NombreDuplicadoEnInventarioError as exc:
             raise ConflictoError(formatear(mensajes.HU03_C5, Nombre=nombre)) from exc
 
-    @operacion_de_negocio("ELIMINAR_MATERIAL", RECURSO, mensaje_error_bd=ERROR_BD, parametro_id="id_material")
-    async def eliminar(self, id_material: str) -> None:
-        """DELETE /materiales/{id} → 204. 404 si no existe."""
+    # --- HU-04 · Inhabilitar material (borrado lógico) -----------------------------------
+
+    @operacion_de_negocio(OPERACION_INHABILITAR, RECURSO, mensaje_error_bd=mensajes.HU04_C7, parametro_id="id_material")
+    async def inhabilitar(self, id_material: str) -> Resultado[Material]:
+        """HU-04 · DELETE /materiales/{id} → 200 con el material en INACTIVO y ``HU04_C2``.
+
+        Borrado lógico: el registro se conserva y sigue siendo consultable (HU-02 c2). No se
+        envía nada a Inventario, que no tiene un servicio para inactivar artículos (c2). Si la
+        base de datos falla, la unidad de trabajo revierte y el estado previo se conserva (c7).
+        """
         async with self._uow:
-            material = await self._obtener_o_404(id_material)
-            await self._materiales.eliminar(material)
-            self._auditar("ELIMINAR_MATERIAL", RECURSO, id_material, 204)
+            # La fila queda bloqueada hasta el commit: una fórmula que se registre o modifique
+            # al mismo tiempo con este material espera y luego lo ve INACTIVO (HU-05 c4, HU-07 c4).
+            material = await self._materiales.obtener_por_id(id_material, para_actualizar=True)
+            if material is None:
+                raise RecursoNoEncontradoError(formatear(mensajes.HU04_C4, id_material=id_material))
+            if material.estado == EstadoMaterial.INACTIVO.value:
+                raise ConflictoError(formatear(mensajes.HU04_C6, id_material=id_material))
+            if await self._materiales.pertenece_a_formulas(id_material, ESTADOS_FORMULA_VIGENTE):
+                raise ConflictoError(mensajes.HU04_C5)
+            material.estado = EstadoMaterial.INACTIVO.value
+            material.fecha_actualizacion = ahora()
+            self._auditar(OPERACION_INHABILITAR, RECURSO, id_material, 200, {"sku": material.sku})
             await self._uow.commit()
-        self._publicar(TipoEvento.MATERIAL_ELIMINADO, materialId=id_material)
+        self._publicar(TipoEvento.MATERIAL_INACTIVADO, materialId=id_material)
+        return Resultado(material, formatear(mensajes.HU04_C2, id_material=id_material))
 
     # --- CRUD básico: consultas (no se auditan) --------------------------------------
 
@@ -238,14 +257,6 @@ class MaterialService(ServicioBase):
         """GET /materiales/buscar?nombre= → 200 con los que contienen el texto (puede ser vacía)."""
         async with self._uow:
             return Resultado(await self._materiales.buscar_por_nombre(nombre))
-
-    # --- Auxiliares --------------------------------------------------------------------
-
-    async def _obtener_o_404(self, id_material: str) -> Material:
-        material = await self._materiales.obtener_por_id(id_material)
-        if material is None:
-            raise RecursoNoEncontradoError(formatear(mensajes.MATERIAL_NO_ENCONTRADO, id=id_material))
-        return material
 
 
 def _nombre_ya_registrado(nombre: str) -> ConflictoError:

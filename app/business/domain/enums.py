@@ -41,3 +41,7 @@ class EstadoFormula(StrEnum):
     APROBADA = "APROBADA"
     RECHAZADA_POR_INFRACCION = "RECHAZADA_POR_INFRACCION"
     DESCONTINUADA = "DESCONTINUADA"
+
+
+# Fórmulas que impiden inhabilitar uno de sus materiales (HU-04 c2 y c5).
+ESTADOS_FORMULA_VIGENTE = (EstadoFormula.BORRADOR, EstadoFormula.EVALUANDO_PATENTE, EstadoFormula.APROBADA)
