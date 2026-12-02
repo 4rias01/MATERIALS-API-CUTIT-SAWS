@@ -87,6 +87,27 @@ HU05_C9_2 = "El campo 'Aplicación técnica' admite máximo 200 caracteres."
 HU05_C9_3 = "El material '[IDMaterial]' está repetido en la tabla de Componentes. Cada material debe aparecer una sola vez."
 HU05_C9_4 = "El campo 'Unidad de medida' es de solo lectura: el sistema la toma del material registrado."
 
+# HU-06 · Consultar fórmulas -------------------------------------------------------------
+# c5.1 · 400 · marcadores: [NombreParametro]
+HU06_C5_1 = "El valor del parámetro de búsqueda '[NombreParametro]' es inválido. Por favor, verifique el valor ingresado."
+# c5.2 · 400 · marcadores: [NombreFiltro]
+HU06_C5_2 = "El valor del filtro '[NombreFiltro]' no tiene un formato de fecha válido. Use el formato DD/MM/AAAA."
+# c5.3 · 400 · marcadores: [NombreFiltro]
+HU06_C5_3 = "En el filtro '[NombreFiltro]', la fecha inicial no puede ser posterior a la fecha final."
+# c5.4 · 400 · marcadores: [Estado]
+HU06_C5_4 = (
+    "El estado '[Estado]' no es válido. Valores permitidos: BORRADOR, EVALUANDO_PATENTE, APROBADA, "
+    "RECHAZADA_POR_INFRACCION o DESCONTINUADA."
+)
+# c5.5 · 400
+HU06_C5_5 = "El texto de búsqueda no puede superar los 80 caracteres."
+# c6.1 · 200 (listado vacío)
+HU06_C6_1 = "No se encontraron fórmulas que coincidan con los criterios indicados"
+# c6.2 · 404 · marcadores: [ID]
+HU06_C6_2 = "La fórmula solicitada con ID '[ID]' no fue encontrada en el catálogo. Por favor, verifique el valor ingresado"
+# c7 · 500
+HU06_C7 = "Error interno de comunicación con la base de datos al consultar las fórmulas. Por favor, reintente más tarde"
+
 # HU-07 · Modificar fórmula
 HU07_NOMBRE_OBLIGATORIO = "El campo nombre es obligatorio, por favor, ingrésalo e intenta nuevamente."
 HU07_APLICACION_OBLIGATORIA = "El campo aplicación técnica es obligatorio, por favor, ingrésalo e intenta nuevamente."

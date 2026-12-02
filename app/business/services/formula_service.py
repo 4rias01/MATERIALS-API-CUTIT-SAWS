@@ -1,4 +1,4 @@
-"""Registro, modificación y transiciones de estado de fórmulas."""
+"""Consulta (HU-06), registro (HU-05), modificación (HU-07) y transiciones de estado de fórmulas."""
 
 import asyncio
 
@@ -13,9 +13,13 @@ from app.business.services.comandos import RegistrarFormulaComando
 from app.core.events import BusEventos
 from app.core.exceptions import ConflictoError, ErrorBaseDatos, ErrorIntegridadDatos, RecursoNoEncontradoError, ReglaDeNegocioError
 from app.infraestructure.interfaces import IAuditoriaRepository, IFormulaRepository, IMaterialRepository, IUnitOfWork
+from app.infraestructure.interfaces.formula_repository import FiltrosFormula
 from app.infraestructure.interfaces.patent_sweep_client import IPatentSweepClient
 from app.infraestructure.models import Formula, FormulaComponente
 
+TAMANO_PAGINA = 10
+OPERACION_LISTAR = "LISTAR_FORMULAS"
+OPERACION_CONSULTAR = "CONSULTAR_FORMULA"
 OPERACION_REGISTRAR = "REGISTRAR_FORMULA"
 OPERACION_ACTUALIZAR = "ACTUALIZAR_FORMULA"
 OPERACION_CARGAR_EDICION = "CARGAR_EDICION_FORMULA"
@@ -45,6 +49,29 @@ class FormulaService(ServicioBase):
                 return await self._formulas.listar_aprobadas(pagina, tamano)
         except TimeoutError as exc:
             raise ErrorBaseDatos("La consulta de fórmulas aprobadas excedió el tiempo permitido") from exc
+
+    # --- HU-06 · Consultar fórmulas (solo lectura: no se auditan) ---------------------------
+
+    @operacion_de_negocio(OPERACION_LISTAR, RECURSO, mensaje_error_bd=mensajes.HU06_C7, auditar=False)
+    async def listar(self, filtros: FiltrosFormula, pagina: int) -> tuple[list[Formula], int]:
+        """HU-06 c1, c2 y c6.1 · GET /formulas → página de 10 y total de coincidencias."""
+        try:
+            async with asyncio.timeout(5), self._uow:
+                return await self._formulas.listar(filtros, (pagina - 1) * TAMANO_PAGINA, TAMANO_PAGINA)
+        except TimeoutError as exc:
+            raise ErrorBaseDatos("La consulta de fórmulas excedió el tiempo permitido") from exc
+
+    @operacion_de_negocio(OPERACION_CONSULTAR, RECURSO, mensaje_error_bd=mensajes.HU06_C7, auditar=False)
+    async def consultar(self, identificador: str) -> Formula:
+        """HU-06 c3, c4 y c6.2 · GET /formulas/{id} → ficha técnica con componentes y dictamen."""
+        try:
+            async with asyncio.timeout(5), self._uow:
+                formula = await self._formulas.obtener_por_id(identificador)
+        except TimeoutError as exc:
+            raise ErrorBaseDatos("La consulta de la fórmula excedió el tiempo permitido") from exc
+        if formula is None:
+            raise RecursoNoEncontradoError(formatear(mensajes.HU06_C6_2, ID=identificador))
+        return formula
 
     @operacion_de_negocio(OPERACION_REGISTRAR, RECURSO, mensaje_error_bd=mensajes.HU05_C8)
     async def registrar(self, comando: RegistrarFormulaComando) -> Resultado[Formula]:
