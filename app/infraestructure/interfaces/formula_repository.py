@@ -1,8 +1,26 @@
-"""Contrato de persistencia para registrar fórmulas (HU-05)."""
+"""Contrato de persistencia de fórmulas."""
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import datetime
 
 from app.infraestructure.models import Formula
+
+
+@dataclass(frozen=True, slots=True)
+class FiltrosFormula:
+    """Filtros combinables del listado de fórmulas (HU-06 c1).
+
+    Los rangos de fechas son semiabiertos: ``desde <= fecha < hasta``.
+    """
+
+    texto: str | None = None  # coincidencia parcial en el código o el nombre, sin distinguir mayúsculas
+    estado: str | None = None
+    registro_desde: datetime | None = None
+    registro_hasta: datetime | None = None
+    actualizacion_desde: datetime | None = None
+    actualizacion_hasta: datetime | None = None
+    materiales: tuple[str, ...] = ()  # la fórmula debe contenerlos todos
 
 
 class IFormulaRepository(ABC):
@@ -33,3 +51,8 @@ class IFormulaRepository(ABC):
     @abstractmethod
     async def listar_aprobadas(self, pagina: int, tamano: int) -> tuple[list[Formula], int]:
         """Página de fórmulas con componentes y total de aprobadas en la misma lectura."""
+
+    @abstractmethod
+    async def listar(self, filtros: FiltrosFormula, offset: int, limite: int) -> tuple[list[Formula], int]:
+        """Página de fórmulas (sin componentes), de la última actualizada a la más antigua, y el
+        total de coincidencias antes de paginar, leídos de la misma instantánea (HU-06 c2)."""

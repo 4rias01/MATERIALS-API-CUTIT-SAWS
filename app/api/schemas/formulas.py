@@ -1,10 +1,11 @@
-"""Contratos de registro y transiciones de estado de fórmulas."""
+"""Contratos de consulta, registro y transiciones de estado de fórmulas."""
 
-from datetime import UTC, datetime
+import re
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any, ClassVar, Literal, Self
+from typing import Annotated, Any, ClassVar, Literal, Self
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import Field, StringConstraints, ValidationInfo, WithJsonSchema, field_validator, model_validator
 from pydantic_core import ErrorDetails
 
 from app.api.schemas.comun import DecimalEntrada, DecimalSalida, EsquemaEntrada, EsquemaSalida, error_de_negocio
@@ -15,6 +16,7 @@ from app.business.domain.errores import Motivo, ValorInvalidoError
 from app.business.domain.formulas import AplicacionTecnica, Cantidad, ComponenteFormula, NombreFormula, validar_componentes
 from app.business.services.comandos import RegistrarFormulaComando
 from app.core.exceptions import SolicitudInvalidaError
+from app.infraestructure.interfaces.formula_repository import FiltrosFormula
 
 
 class ComponenteCrearSolicitud(EsquemaEntrada):
@@ -380,6 +382,207 @@ class FormulaAprobada(EsquemaSalida):
                 )
                 for c in sorted(formula.componentes, key=lambda c: c.id_material)
             ],
+        )
+
+
+# ---------------------------------------------------------------------------------------
+# HU-06 · Consultar fórmulas
+# ---------------------------------------------------------------------------------------
+
+# Buscar: alfanumérico (c1). Admite el guion para buscar por código, p. ej. "form-001".
+_TEXTO_BUSQUEDA = re.compile(r"[A-Za-zÁÉÍÓÚÜáéíóúüÑñ0-9 \-]+")
+_FORMATO_FECHA = re.compile(r"[0-9]{2}/[0-9]{2}/[0-9]{4}")
+# Nombre de cada filtro de fecha en los mensajes 5.2 y 5.3 (los del criterio 1).
+_FILTROS_FECHA = {
+    "fechaRegistroDesde": "Fecha de registro desde",
+    "fechaRegistroHasta": "Fecha de registro hasta",
+    "fechaUltimaActualizacionDesde": "Fecha de última actualización desde",
+    "fechaUltimaActualizacionHasta": "Fecha de última actualización hasta",
+}
+FechaConsulta = Annotated[
+    date | None,
+    WithJsonSchema({"type": "string", "pattern": r"^[0-9]{2}/[0-9]{2}/[0-9]{4}$", "examples": ["01/12/2026"]}),
+]
+
+
+def _inicio_del_dia(dia: date) -> datetime:
+    return datetime.combine(dia, time.min, tzinfo=UTC)
+
+
+def _fin_del_dia(dia: date) -> datetime | None:
+    """Límite superior exclusivo: el inicio del día siguiente (None si no existe)."""
+    return None if dia == date.max else _inicio_del_dia(dia + timedelta(days=1))
+
+
+class ConsultaFormulas(EsquemaEntrada):
+    """Parámetros de GET /formulas (HU-06 c1). Se validan antes de consultar la BD (c5).
+
+    Las fechas se interpretan en UTC, igual que las que devuelve la API, y ambos extremos
+    de cada rango se incluyen.
+    """
+
+    buscar: str | None = Field(
+        default=None, max_length=80, description="Coincidencia parcial en el código o el nombre, sin distinguir mayúsculas."
+    )
+    estado: EstadoFormula | None = None
+    fecha_registro_desde: FechaConsulta = None
+    fecha_registro_hasta: FechaConsulta = None
+    fecha_ultima_actualizacion_desde: FechaConsulta = None
+    fecha_ultima_actualizacion_hasta: FechaConsulta = None
+    materiales: list[Annotated[str, StringConstraints(pattern=r"^mat-[0-9]{3,}$")]] = Field(
+        default_factory=list,
+        max_length=50,
+        description="IDs de materiales (repetir el parámetro): devuelve las fórmulas que los contienen todos.",
+    )
+    pagina: int = Field(default=1, ge=1)
+
+    @classmethod
+    def mensaje_para_error(cls, error: ErrorDetails, datos: Any) -> str:
+        campo = str(error["loc"][0]) if error["loc"] else "consulta"
+        if campo == "buscar" and error["type"] == "string_too_long":
+            return mensajes.HU06_C5_5
+        if campo == "estado":
+            return mensajes.formatear(mensajes.HU06_C5_4, Estado=error.get("input", ""))
+        if campo in _FILTROS_FECHA:
+            return mensajes.formatear(mensajes.HU06_C5_2, NombreFiltro=_FILTROS_FECHA[campo])
+        return mensajes.formatear(mensajes.HU06_C5_1, NombreParametro=campo)
+
+    @field_validator("buscar")
+    @classmethod
+    def _validar_texto(cls, valor: str | None) -> str | None:
+        texto = (valor or "").strip()
+        if not texto:
+            return None
+        if not _TEXTO_BUSQUEDA.fullmatch(texto):
+            raise error_de_negocio(mensajes.formatear(mensajes.HU06_C5_1, NombreParametro="buscar"))
+        return texto
+
+    @field_validator(
+        "fecha_registro_desde",
+        "fecha_registro_hasta",
+        "fecha_ultima_actualizacion_desde",
+        "fecha_ultima_actualizacion_hasta",
+        mode="before",
+    )
+    @classmethod
+    def _validar_fecha(cls, valor: Any) -> date | None:
+        if valor is None:
+            return None
+        if not isinstance(valor, str) or not _FORMATO_FECHA.fullmatch(valor):
+            raise ValueError("Se esperaba una fecha DD/MM/AAAA")
+        return datetime.strptime(valor, "%d/%m/%Y").date()  # ValueError si la fecha no existe (31/02/2026)
+
+    @field_validator("pagina", mode="before")
+    @classmethod
+    def _validar_pagina(cls, valor: Any) -> Any:
+        if isinstance(valor, str) and not valor.removeprefix("+").isdecimal():
+            raise ValueError("Se esperaba un entero")
+        return valor
+
+    @model_validator(mode="after")
+    def _validar_rangos(self) -> Self:
+        for filtro, desde, hasta in (
+            ("Fecha de registro", self.fecha_registro_desde, self.fecha_registro_hasta),
+            ("Fecha de última actualización", self.fecha_ultima_actualizacion_desde, self.fecha_ultima_actualizacion_hasta),
+        ):
+            if desde is not None and hasta is not None and desde > hasta:
+                raise error_de_negocio(mensajes.formatear(mensajes.HU06_C5_3, NombreFiltro=filtro))
+        return self
+
+    def a_filtros(self) -> FiltrosFormula:
+        def inicio(dia: date | None) -> datetime | None:
+            return None if dia is None else _inicio_del_dia(dia)
+
+        def fin(dia: date | None) -> datetime | None:
+            return None if dia is None else _fin_del_dia(dia)
+
+        return FiltrosFormula(
+            texto=self.buscar,
+            estado=self.estado.value if self.estado else None,
+            registro_desde=inicio(self.fecha_registro_desde),
+            registro_hasta=fin(self.fecha_registro_hasta),
+            actualizacion_desde=inicio(self.fecha_ultima_actualizacion_desde),
+            actualizacion_hasta=fin(self.fecha_ultima_actualizacion_hasta),
+            materiales=tuple(self.materiales),
+        )
+
+
+class FormulaResumen(EsquemaSalida):
+    """Columnas del listado (c2)."""
+
+    formula_id: str = Field(examples=["form-001"])
+    nombre: str
+    aplicacion_tecnica: str
+    estado: EstadoFormula
+    fecha_ultima_actualizacion: datetime
+
+    @classmethod
+    def desde_formula(cls, formula: Any) -> Self:
+        return cls(
+            formula_id=formula.id_formula,
+            nombre=formula.nombre,
+            aplicacion_tecnica=formula.aplicacion_tecnica,
+            estado=EstadoFormula(formula.estado),
+            fecha_ultima_actualizacion=formula.fecha_actualizacion.astimezone(UTC),
+        )
+
+
+class ListaFormulas(EsquemaSalida):
+    pagina: int
+    tamano_pagina: int
+    total_registros: int
+    total_paginas: int
+    formulas: list[FormulaResumen]
+    mensaje: str | None = None
+
+
+class PatenteEnConflictoRespuesta(EsquemaSalida):
+    conflicto_id: str = Field(examples=["001234"])
+    titulo: str
+
+
+class FichaFormula(EsquemaSalida):
+    """Ficha técnica de GET /formulas/{id} (c3). Con las patentes en conflicto solo si la
+    fórmula está en RECHAZADA_POR_INFRACCION (c4)."""
+
+    formula_id: str = Field(examples=["form-001"])
+    nombre: str
+    aplicacion_tecnica: str
+    version: int
+    estado: EstadoFormula
+    fecha_registro: datetime
+    fecha_ultima_actualizacion: datetime
+    componentes: list[ComponenteRegistradoRespuesta]
+    patentes_en_conflicto: list[PatenteEnConflictoRespuesta] | None = None
+
+    @classmethod
+    def desde_formula(cls, formula: Any) -> Self:
+        estado = EstadoFormula(formula.estado)
+        patentes = None
+        if estado == EstadoFormula.RECHAZADA_POR_INFRACCION:
+            dictamen = formula.dictamen_legal or {}
+            patentes = [
+                PatenteEnConflictoRespuesta(conflicto_id=p["conflictoId"], titulo=p["titulo"])
+                for p in dictamen.get("patentesEnConflicto", [])
+            ]
+        return cls(
+            formula_id=formula.id_formula,
+            nombre=formula.nombre,
+            aplicacion_tecnica=formula.aplicacion_tecnica,
+            version=formula.version,
+            estado=estado,
+            fecha_registro=formula.fecha_registro.astimezone(UTC),
+            fecha_ultima_actualizacion=formula.fecha_actualizacion.astimezone(UTC),
+            componentes=[
+                ComponenteRegistradoRespuesta(
+                    sku=c.material.sku,
+                    nombre=c.material.nombre,
+                    cantidad=c.cantidad,
+                    unidad_medida=UnidadMedida(c.material.unidad_medida),
+                )
+                for c in sorted(formula.componentes, key=lambda c: (len(c.id_material), c.id_material))
+            ],
+            patentes_en_conflicto=patentes,
         )
 
 

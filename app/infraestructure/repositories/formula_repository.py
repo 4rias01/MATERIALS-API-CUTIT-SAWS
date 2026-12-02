@@ -1,10 +1,13 @@
-"""Persistencia del registro de fórmulas con SQLAlchemy."""
+"""Persistencia de fórmulas con SQLAlchemy.
 
-from sqlalchemy import exists, func, select, text
+Todas las consultas usan parámetros enlazados: los filtros del cliente no alteran el SQL.
+"""
+
+from sqlalchemy import ColumnElement, exists, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
-from app.infraestructure.interfaces.formula_repository import IFormulaRepository
+from app.infraestructure.interfaces.formula_repository import FiltrosFormula, IFormulaRepository
 from app.infraestructure.models import SECUENCIA_FORMULA, Formula, FormulaComponente
 from app.infraestructure.models.base import SECUENCIA_TICKET
 
@@ -64,3 +67,47 @@ class FormulaRepository(IFormulaRepository):
         )
         filas = await self._sesion.scalars(consulta)
         return list(filas.unique()), total
+
+    async def listar(self, filtros: FiltrosFormula, offset: int, limite: int) -> tuple[list[Formula], int]:
+        # El total y la página salen de la misma instantánea aunque otra petición cambie una fórmula.
+        await self._sesion.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        condiciones = _condiciones(filtros)
+        total = int((await self._sesion.execute(select(func.count()).select_from(Formula).where(*condiciones))).scalar_one())
+        if offset >= total:
+            return [], total
+        consulta = (
+            select(Formula)
+            .where(*condiciones)
+            # La más reciente primero; a igual fecha, el código mayor (form-1000 después de form-999).
+            .order_by(Formula.fecha_actualizacion.desc(), func.length(Formula.id_formula).desc(), Formula.id_formula.desc())
+            .offset(offset)
+            .limit(limite)
+        )
+        return list(await self._sesion.scalars(consulta)), total
+
+
+def _condiciones(filtros: FiltrosFormula) -> list[ColumnElement[bool]]:
+    condiciones: list[ColumnElement[bool]] = []
+    if filtros.texto is not None:
+        condiciones.append(
+            or_(
+                Formula.id_formula.icontains(filtros.texto, autoescape=True),
+                Formula.nombre.icontains(filtros.texto, autoescape=True),
+            )
+        )
+    if filtros.estado is not None:
+        condiciones.append(Formula.estado == filtros.estado)
+    for columna, desde, hasta in (
+        (Formula.fecha_registro, filtros.registro_desde, filtros.registro_hasta),
+        (Formula.fecha_actualizacion, filtros.actualizacion_desde, filtros.actualizacion_hasta),
+    ):
+        if desde is not None:
+            condiciones.append(columna >= desde)
+        if hasta is not None:
+            condiciones.append(columna < hasta)
+    # La fórmula debe contener TODOS los materiales seleccionados.
+    for id_material in dict.fromkeys(filtros.materiales):
+        condiciones.append(
+            exists().where(FormulaComponente.id_formula == Formula.id_formula, FormulaComponente.id_material == id_material)
+        )
+    return condiciones
