@@ -463,7 +463,9 @@ responde 503 con el mensaje de la HU y no persiste nada.
 ## 8. Monitoreo
 
 - `GET /health`: 200 si la API alcanza su base de datos, 503 si no; incluye el estado del
-  circuit breaker de cada cliente registrado en `app.state.clientes_externos`. Lo usan el `HEALTHCHECK` de Docker y el pipeline después de desplegar.
+  circuit breaker de cada cliente registrado en `app.state.clientes_externos` (`inventario` y
+  `patent-sweep`): CERRADO (normal), ABIERTO (5 fallos seguidos: se rechazan las llamadas por 30 s)
+  o SEMIABIERTO (se prueba una llamada). Lo usan el `HEALTHCHECK` de Docker y el pipeline después de desplegar.
 - `GET /metrics`: peticiones por ruta y código, latencia, memoria del proceso, llamadas a otras
   células, circuit breakers y eventos de negocio.
 - Prometheus recoge la API y node-exporter (CPU, memoria y disco de la EC2) cada 15 s.
