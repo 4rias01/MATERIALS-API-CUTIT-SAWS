@@ -285,6 +285,10 @@ HU10_TICKET_INVALIDO = "El campo 'ticketEvaluacionId' debe tener el formato 'tck
 HU10_C5 = "La fórmula con ID '[id_formula]' no fue encontrada en el sistema"
 HU10_C6_1 = "Conflicto de trámite: La fórmula no se encuentra en estado EVALUANDO_PATENTE para recibir un dictamen"
 HU10_C6_2 = "Conflicto de trámite: El ticketEvaluacionId proporcionado no corresponde al trámite activo de la fórmula"
+# No está en el backlog: dictamen sin ticket del barrido automático de Patent Sweep (acordado el 2026-12-08).
+HU10_BARRIDO_ESTADO = (
+    "Conflicto de trámite: Un dictamen sin ticketEvaluacionId solo se acepta para una fórmula en estado APROBADA"
+)
 HU10_C7 = "Error interno del servidor al procesar el dictamen legal. Por favor reintente más tarde"
 
 HU11_VACIO = "No hay fórmulas en estado APROBADA registradas."

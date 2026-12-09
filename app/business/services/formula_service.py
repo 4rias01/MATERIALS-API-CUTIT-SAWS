@@ -225,8 +225,8 @@ class FormulaService(ServicioBase):
         async with self._uow:
             formula = await self._buscar_para_actualizar(identificador, formatear(mensajes.HU10_C5, id_formula=identificador))
             dictamen.validar_tramite(formula.estado, formula.ticket_evaluacion_id)
+            formula.dictamen_legal = dictamen.a_datos_sobre(formula.estado, formula.dictamen_legal)
             formula.estado = dictamen.estado_final.value
-            formula.dictamen_legal = dictamen.a_datos()
             formula.fecha_actualizacion = ahora()
             self._auditar(REGISTRAR_DICTAMEN, RECURSO, identificador, 200, dictamen.a_datos())
             await self._uow.commit()

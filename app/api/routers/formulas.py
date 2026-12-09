@@ -10,6 +10,7 @@ from app.api.schemas.comun import respuestas_error
 from app.api.schemas.formulas import (
     ConsultaAprobadas,
     ConsultaFormulas,
+    DictamenPatenteRespuesta,
     DictamenPatenteSolicitud,
     EvaluacionPatenteRespuesta,
     FichaFormula,
@@ -172,11 +173,11 @@ async def solicitar_evaluacion_patente(
     summary="Registrar dictamen legal de patente (HU-10)",
     responses=respuestas_error(400, 404, 409, 500),
 )
-async def registrar_dictamen_patente(id: str, solicitud: DictamenPatenteSolicitud, servicio: Servicio) -> EvaluacionPatenteRespuesta:
+async def registrar_dictamen_patente(id: str, solicitud: DictamenPatenteSolicitud, servicio: Servicio) -> DictamenPatenteRespuesta:
     if not re.fullmatch(r"form-[0-9]{3,6}", id):
         raise RecursoNoEncontradoError(mensajes.formatear(mensajes.HU10_C5, id_formula=id))
     resultado = await servicio.registrar_dictamen(id, solicitud.a_dictamen())
-    return EvaluacionPatenteRespuesta(
+    return DictamenPatenteRespuesta(
         formula_id=resultado.datos.id_formula,
         ticket_evaluacion_id=solicitud.ticket_evaluacion_id,
         estado=EstadoFormula(resultado.datos.estado),
