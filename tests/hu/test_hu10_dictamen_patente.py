@@ -178,3 +178,70 @@ async def test_c7_fallo_bd_revierte_y_registra_trace_id(
     assert datos.uow.reversiones == 1
     assert respuesta.json()["traceId"] == respuesta.headers["X-Trace-Id"]
     assert any(getattr(r, "trace_id", None) == respuesta.json()["traceId"] for r in caplog.records)
+
+
+# Dictamen sin ticket del barrido automático de Patent Sweep (acordado con ellos el 2026-12-08).
+BARRIDO = {
+    "resultado": "INFRACCION",
+    "patentesEnConflicto": [{"conflictoId": "100001", "titulo": "Aleación de hierro"}],
+    "origen": "BARRIDO_AUTOMATICO",
+    "mensaje": "Conflicto de patente detectado por barrido automático; requiere nueva revisión.",
+}
+
+
+@pytest.mark.parametrize("ticket", [{}, {"ticketEvaluacionId": None}])
+async def test_barrido_sin_ticket_rechaza_una_formula_aprobada(
+    cliente: httpx.AsyncClient, datos: Escenario, ticket: dict[str, Any]
+) -> None:
+    formula = datos.formulas.formulas["form-001"]
+    formula.estado = "APROBADA"
+    respuesta = await cliente.post(RUTA, json={**BARRIDO, **ticket})
+    assert respuesta.status_code == 200
+    assert respuesta.json() == {
+        "formulaId": "form-001",
+        "ticketEvaluacionId": None,
+        "estado": "RECHAZADA_POR_INFRACCION",
+        "mensaje": mensajes.HU10_C2,
+    }
+    assert formula.estado == "RECHAZADA_POR_INFRACCION"
+    assert formula.ticket_evaluacion_id == "tck-001"
+    assert formula.dictamen_legal == {"ticketEvaluacionId": None, **BARRIDO}
+    registro = datos.auditoria.registros[-1]
+    assert (registro.operacion, registro.resultado_http, registro.detalle) == ("REGISTRAR_DICTAMEN_PATENTE", 200, formula.dictamen_legal)
+    ficha = (await cliente.get("/formulas/form-001")).json()
+    assert ficha["patentesEnConflicto"] == BARRIDO["patentesEnConflicto"]
+    assert (await cliente.get("/formulas/aprobadas")).json()["formulas"] == []
+
+
+async def test_barrido_sobre_formula_rechazada_suma_patentes_sin_duplicar(cliente: httpx.AsyncClient, datos: Escenario) -> None:
+    formula = datos.formulas.formulas["form-001"]
+    formula.estado = "APROBADA"
+    assert (await cliente.post(RUTA, json=BARRIDO)).status_code == 200
+    otra = {"conflictoId": "100002", "titulo": "Aleación de cobalto"}
+    respuesta = await cliente.post(RUTA, json={**BARRIDO, "patentesEnConflicto": [*BARRIDO["patentesEnConflicto"], otra]})
+    assert (respuesta.status_code, respuesta.json()["estado"]) == (200, "RECHAZADA_POR_INFRACCION")
+    assert formula.dictamen_legal["patentesEnConflicto"] == [*BARRIDO["patentesEnConflicto"], otra]
+    assert (await cliente.post(RUTA, json=BARRIDO)).status_code == 200
+    assert len(formula.dictamen_legal["patentesEnConflicto"]) == 2
+
+
+@pytest.mark.parametrize("estado", ["BORRADOR", "EVALUANDO_PATENTE", "DESCONTINUADA"])
+async def test_barrido_rechaza_estados_distintos_de_aprobada(cliente: httpx.AsyncClient, datos: Escenario, estado: str) -> None:
+    formula = datos.formulas.formulas["form-001"]
+    formula.estado = estado
+    respuesta = await cliente.post(RUTA, json=BARRIDO)
+    assert (respuesta.status_code, respuesta.json()["mensaje"]) == (409, mensajes.HU10_BARRIDO_ESTADO)
+    assert formula.estado == estado and formula.dictamen_legal is None
+
+
+async def test_barrido_no_puede_aprobar_sin_ticket(cliente: httpx.AsyncClient, datos: Escenario) -> None:
+    datos.formulas.formulas["form-001"].estado = "APROBADA"
+    respuesta = await cliente.post(RUTA, json={**BARRIDO, "resultado": "SIN_INFRACCION", "patentesEnConflicto": []})
+    assert (respuesta.status_code, respuesta.json()["mensaje"]) == (400, mensajes.HU10_C4_1)
+
+
+async def test_dictamen_con_ticket_acepta_origen_y_mensaje(cliente: httpx.AsyncClient, datos: Escenario) -> None:
+    cuerpo = {**DICTAMEN, "origen": "EVALUACION", "mensaje": "Sin hallazgos"}
+    respuesta = await cliente.post(RUTA, json=cuerpo)
+    assert (respuesta.status_code, respuesta.json()["estado"]) == (200, "APROBADA")
+    assert datos.formulas.formulas["form-001"].dictamen_legal == cuerpo
