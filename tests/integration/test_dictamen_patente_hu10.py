@@ -13,7 +13,7 @@ from app.business.domain import mensajes
 from app.infraestructure.models import Auditoria, Formula
 from app.infraestructure.unit_of_work import UnitOfWork
 from tests.hu.test_hu05_registrar_formula import _cuerpo
-from tests.hu.test_hu10_dictamen_patente import DICTAMEN, PATENTE, RUTA
+from tests.hu.test_hu10_dictamen_patente import BARRIDO, DICTAMEN, PATENTE, RUTA
 from tests.integration.test_formula_api import cliente_formula as cliente_formula
 
 
@@ -83,3 +83,15 @@ async def test_fallo_despues_de_flush_revierte_estado_dictamen_y_auditoria(
     assert formula.fecha_actualizacion == anterior
     registros = (await otra_sesion.scalars(select(Auditoria).where(Auditoria.operacion == "REGISTRAR_DICTAMEN_PATENTE"))).all()
     assert registros == []
+
+
+async def test_barrido_sin_ticket_rechaza_formula_aprobada_en_postgresql(
+    cliente_formula: httpx.AsyncClient, otra_sesion: AsyncSession
+) -> None:
+    await preparar_evaluacion(cliente_formula)
+    assert (await cliente_formula.post(RUTA, json=DICTAMEN)).status_code == 200
+    respuesta = await cliente_formula.post(RUTA, json=BARRIDO)
+    assert (respuesta.status_code, respuesta.json()["estado"]) == (200, "RECHAZADA_POR_INFRACCION")
+    formula = (await otra_sesion.scalars(select(Formula))).one()
+    assert formula.estado == "RECHAZADA_POR_INFRACCION"
+    assert formula.dictamen_legal == {"ticketEvaluacionId": None, **BARRIDO}

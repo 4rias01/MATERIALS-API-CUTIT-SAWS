@@ -236,6 +236,26 @@ Responde 200 con `formulaId`, `ticketEvaluacionId`, `estado` y el mensaje del ba
 400 por contrato inválido, 404 por fórmula inexistente o ID inválido, 409 por estado
 o ticket incompatible y 500 por fallo de BD, con rollback y `traceId`.
 
+**Dictamen del barrido automático (sin ticket).** Acordado con Patent Sweep el 2026-12-08
+(opción B): su barrido revisa las fórmulas aprobadas y, si encuentra un conflicto con una
+patente nueva, envía el dictamen **sin** `ticketEvaluacionId`:
+
+```json
+{
+  "resultado": "INFRACCION",
+  "patentesEnConflicto": [{"conflictoId": "100001", "titulo": "Aleación de hierro"}],
+  "origen": "BARRIDO_AUTOMATICO",
+  "mensaje": "Conflicto de patente detectado por barrido automático; requiere nueva revisión."
+}
+```
+
+Sin ticket solo se acepta `INFRACCION` (un `SIN_INFRACCION` sin ticket da 400 con el mensaje
+de ticket obligatorio) y solo sobre una fórmula `APROBADA`, que pasa a
+`RECHAZADA_POR_INFRACCION` (200, `ticketEvaluacionId: null`). Si la fórmula ya está rechazada,
+responde 200 y suma al dictamen las patentes que no tenía (el barrido puede enviar cada conflicto
+por separado o reintentar). En otro estado responde 409. `origen` y `mensaje` son opcionales en
+ambos tipos de dictamen y se guardan con él. Con ticket, todo sigue igual.
+
 La migración `0006` agrega `formula.dictamen_legal` (JSONB). Aplicar `alembic upgrade head`
 antes de iniciar la API. Estado, dictamen completo y auditoría se confirman en una misma
 transacción; la fila se bloquea para impedir que dos dictámenes sobrescriban el resultado.
