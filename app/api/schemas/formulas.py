@@ -214,6 +214,10 @@ class EvaluacionPatenteRespuesta(FormulaEstadoRespuesta):
     ticket_evaluacion_id: str
 
 
+class DictamenPatenteRespuesta(FormulaEstadoRespuesta):
+    ticket_evaluacion_id: str | None
+
+
 class PatenteEnConflictoSolicitud(EsquemaEntrada):
     conflicto_id: str = Field(strict=True, pattern=r"^[0-9]{6}$")
     titulo: str = Field(strict=True, min_length=1, max_length=60)
@@ -232,9 +236,14 @@ class PatenteEnConflictoSolicitud(EsquemaEntrada):
 
 
 class DictamenPatenteSolicitud(EsquemaEntrada):
-    ticket_evaluacion_id: str = Field(strict=True, pattern=r"^tck-[0-9]{3,}$")
+    """Sin ``ticketEvaluacionId`` es un dictamen del barrido automático de Patent Sweep: solo
+    ``INFRACCION`` y sobre una fórmula APROBADA. ``origen`` y ``mensaje`` son informativos."""
+
+    ticket_evaluacion_id: str | None = Field(default=None, strict=True, pattern=r"^tck-[0-9]{3,}$")
     resultado: Literal["SIN_INFRACCION", "INFRACCION"]
     patentes_en_conflicto: list[PatenteEnConflictoSolicitud] = Field(strict=True, max_length=50)
+    origen: str | None = Field(default=None, max_length=50, examples=["BARRIDO_AUTOMATICO"])
+    mensaje: str | None = Field(default=None, max_length=500)
 
     @classmethod
     def mensaje_para_error(cls, error: ErrorDetails, datos: Any) -> str | None:
@@ -263,6 +272,8 @@ class DictamenPatenteSolicitud(EsquemaEntrada):
             self.ticket_evaluacion_id,
             self.resultado,
             tuple(PatenteEnConflicto(p.conflicto_id, p.titulo) for p in self.patentes_en_conflicto),
+            self.origen,
+            self.mensaje,
         )
 
 
